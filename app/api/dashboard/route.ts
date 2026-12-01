@@ -3,6 +3,7 @@ import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { apiError } from '@/lib/api/error-response'
 import { calcularInformaconData } from '@/lib/db/informacon-data'
+import { ehPedidoDeServicoWave } from '@/lib/db/saldo-detalhamento'
 
 /**
  * Status de uma medição que já foi enviada mas ainda não foi aprovada. São
@@ -19,12 +20,12 @@ export async function GET() {
       { data: contratos },
       { data: medicoesPendentes },
       { data: grupos },
-      { data: solsAprovadas },
+      { data: solsAprovadasRaw },
       { data: contratosRaw },
-      { data: allNfs },
+      { data: allNfsRaw },
       medicoesAprovadasComItens,
       { data: medicoesEmAprovacao },
-      { data: itensEncerrados },
+      { data: itensEncerradosRaw },
     ] = await Promise.all([
       supabase.from('vw_resumo_contrato').select('*'),
       supabase.from('medicoes')
@@ -33,9 +34,17 @@ export async function GET() {
         .order('created_at', { ascending: false })
         .limit(8),
       supabase.from('vw_medicao_grupo').select('*'),
-      admin.from('solicitacoes_fat_direto').select('id, valor_total').eq('status', 'aprovado'),
+      // Pedido excluído (deletado_em) não conta: o soft delete mantém o status
+      // 'aprovado', e sem este filtro o pedido apagado seguia somando no card.
+      admin.from('solicitacoes_fat_direto')
+        .select('id, valor_total, tipo, fornecedor_cnpj, fornecedor_razao_social')
+        .eq('status', 'aprovado')
+        .is('deletado_em', null),
       admin.from('contratos').select('valor_servicos, valor_material_direto').eq('status', 'ativo'),
-      admin.from('notas_fiscais_fat_direto').select('valor, status').neq('status', 'cancelada'),
+      admin.from('notas_fiscais_fat_direto')
+        .select(`valor, status,
+          solicitacao:solicitacoes_fat_direto!solicitacao_id ( tipo, fornecedor_cnpj, fornecedor_razao_social, deletado_em )`)
+        .neq('status', 'cancelada'),
       // Medições aprovadas + itens + valor_unit mat/serv pra calcular split
       // 'Medição de Serviço' (= MO) vs 'Fat. Direto Medido' (= material).
       // Source-of-truth pra os 4 cards de medição do dashboard (spec 2026-05-06).
@@ -59,10 +68,27 @@ export async function GET() {
       // Pedidos encerrados (migration 050): saem de 'aprovado', mas o que não
       // foi devolvido continua consumido. Entram no Saldo Global.
       admin.from('itens_solicitacao_fat_direto')
-        .select('valor_total, valor_devolvido, solicitacoes_fat_direto!inner(status, deletado_em)')
+        .select('valor_total, valor_devolvido, solicitacoes_fat_direto!inner(status, deletado_em, tipo, fornecedor_cnpj, fornecedor_razao_social)')
         .eq('solicitacoes_fat_direto.status', 'encerrado')
         .is('solicitacoes_fat_direto.deletado_em', null),
     ])
+
+    // Os cards de Faturamento Direto medem MATERIAL contra o valor de material
+    // do contrato. O pedido `wave_servico` (NF de serviço da Wave) mora na
+    // mesma tabela, mas consome MÃO DE OBRA — e esse consumo já está no card
+    // "Medição de Serviço". Somá-lo aqui inflava Sol. Aprovadas / NF Lançadas
+    // e descontava o serviço duas vezes do Saldo Global. Mesmo filtro de
+    // lib/db/dashboard.ts (Visão Geral) e /acompanhamento.
+    const solsAprovadas = (solsAprovadasRaw || []).filter((s: any) => !ehPedidoDeServicoWave(s))
+    const allNfs = (allNfsRaw || []).filter((nf: any) => {
+      const sol = Array.isArray(nf.solicitacao) ? nf.solicitacao[0] : nf.solicitacao
+      if (!sol) return true
+      return !sol.deletado_em && !ehPedidoDeServicoWave(sol)
+    })
+    const itensEncerrados = (itensEncerradosRaw || []).filter((it: any) => {
+      const sol = Array.isArray(it.solicitacoes_fat_direto) ? it.solicitacoes_fat_direto[0] : it.solicitacoes_fat_direto
+      return !ehPedidoDeServicoWave(sol || {})
+    })
 
     // NFs de solicitações aprovadas (para Medição Fat. Direto legado)
     let totalNfFatDireto = 0
