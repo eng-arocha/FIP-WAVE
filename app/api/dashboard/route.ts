@@ -130,41 +130,49 @@ export async function GET() {
     let qtdMedicoesComRetencao = 0
     let temLivroRazao = false
 
-    // Tenta RPC pública (migration 064) que bypassa schema cache stale do
-    // PostgREST. Fallback: query via PostgREST normal (que pode falhar se
-    // o schema cache não tiver visto retencao_movimentos ainda).
-    try {
-      const { data: rpc, error: rpcErr } = await admin
-        .rpc('retencao_dashboard_summary')
-        .single()
-      if (!rpcErr && rpc) {
-        const payload = rpc as any
-        totalRetencao = Number(payload.total_creditos || 0)
-        qtdMedicoesComRetencao = Number(payload.qtd_medicoes_com_credito || 0)
-        temLivroRazao = totalRetencao > 0 || qtdMedicoesComRetencao > 0
-      }
-    } catch {/* segue pro fallback */}
-
-    if (!temLivroRazao) {
+    // Fonte primária: o próprio livro-razão. "Quanto já retive" = créditos
+    // − estornos de crédito. `reversao_debito` NÃO é retenção nova: desfaz um
+    // débito (NF Wave). A RPC `retencao_dashboard_summary` soma
+    // `reversao_debito` em `total_creditos` e não abate `reversao_credito` —
+    // com os ajustes do manual-fix 096 isso inflava o card em 2 × 1.595,84.
+    // A RPC fica só como fallback (schema cache stale do PostgREST).
+    {
       const { data: movimentos, error: movErr } = await admin
         .from('retencao_movimentos')
-        .select('contrato_id, tipo, valor, origem_tipo, origem_id')
+        .select('tipo, valor, origem_tipo, origem_id')
 
       if (!movErr && movimentos && movimentos.length > 0) {
         temLivroRazao = true
         const medicoesComCredito = new Set<string>()
         let totalCreditado = 0
         for (const mv of movimentos as any[]) {
+          const v = Number(mv.valor || 0)
           if (mv.tipo === 'credito') {
-            totalCreditado += Number(mv.valor || 0)
+            totalCreditado += v
             if (mv.origem_tipo === 'medicao_aprovada' && mv.origem_id) {
               medicoesComCredito.add(mv.origem_id)
             }
+          } else if (mv.tipo === 'reversao_credito') {
+            totalCreditado -= v
           }
         }
-        totalRetencao = totalCreditado
+        totalRetencao = Math.round(totalCreditado * 100) / 100
         qtdMedicoesComRetencao = medicoesComCredito.size
       }
+    }
+
+    if (!temLivroRazao) {
+      try {
+        const { data: rpc, error: rpcErr } = await admin
+          .rpc('retencao_dashboard_summary')
+          .single()
+        if (!rpcErr && rpc) {
+          const payload = rpc as any
+          totalRetencao = Number(payload.total_creditos || 0)
+          qtdMedicoesComRetencao = Number(payload.qtd_medicoes_com_credito || 0)
+          temLivroRazao = totalRetencao > 0 || qtdMedicoesComRetencao > 0
+        }
+      } catch {/* segue pra estimativa */}
     }
 
     // Split medição: serviço (MO) × material.
