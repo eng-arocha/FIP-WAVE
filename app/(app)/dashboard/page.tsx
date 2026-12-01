@@ -17,7 +17,7 @@ import {
 } from 'lucide-react'
 import { formatCurrency, formatPercent, getContratoStatusColor, getMedicaoStatusColor } from '@/lib/utils'
 import { CONTRATO_STATUS_LABELS, MEDICAO_STATUS_LABELS, type MedicaoStatus } from '@/types'
-import { MaximizableCard } from '@/components/ui/maximizable-card'
+import { ResumoMedicaoCard, type ResumoMedicao } from '@/components/dashboard/resumo-medicao-card'
 
 // Dados extraídos do Excel: Cronograma Físico Financeiro WAVE - FIP rev 07
 // Linha ACUMULADO (%) — mar/26 a out/27
@@ -90,6 +90,8 @@ interface SimulacaoMedicao {
   total: number
   retencao: number
   estimado: boolean
+  nf_servico: number
+  nf_fip: number
 }
 
 interface Simulacao {
@@ -229,6 +231,7 @@ export default function DashboardPage() {
   const [totalMaterialAprovado, setTotalMaterialMedido] = useState(0)
   const [totalMedicaoAprovada, setTotalMedicao] = useState(0)
   const [simulacao, setSimulacao] = useState<Simulacao | null>(null)
+  const [resumoMedicao, setResumoMedicao] = useState<ResumoMedicao | null>(null)
   // Simulação ligada por padrão; a escolha do usuário fica salva no navegador.
   const [simAtiva, setSimAtiva] = useState(true)
   const [retencaoPrevistaFinal, setRetencaoPrevistaFinal] = useState(0)
@@ -267,6 +270,7 @@ export default function DashboardPage() {
         setTotalMedicao(data.total_medicao || 0)
         setRetencaoPrevistaFinal(data.retencao_prevista_final || 0)
         setSimulacao(data.simulacao || null)
+        setResumoMedicao(data.resumo_medicao || null)
       }
       if (hierRes.ok) {
         const data = await hierRes.json()
@@ -318,6 +322,10 @@ export default function DashboardPage() {
   const simMaterial = sim ? simulacao!.total_material : 0
   const simTotal    = sim ? simulacao!.total_medicao : 0
   const simRetencao = sim ? simulacao!.total_retencao : 0
+  // Valores que a FIP fatura nas medições em aberto (NF serviço + NF FIP),
+  // usados no aviso — nunca o contratual, que inclui material de terceiros.
+  const simNfServico = medicoesEmAprovacao.reduce((a, m) => a + (m.nf_servico || 0), 0)
+  const simNfFip     = medicoesEmAprovacao.reduce((a, m) => a + (m.nf_fip || 0), 0)
 
   const totalServicoMedido  = totalServicoAprovado + simServico
   const totalMaterialMedido = totalMaterialAprovado + simMaterial
@@ -545,14 +553,14 @@ export default function DashboardPage() {
                       </Link>
                     </span>
                   ))}{' '}
-                  ({formatCurrency(simulacao!.total_medicao)}), ainda em aprovação.
+                  ainda em aprovação: NF serviço {formatCurrency(simNfServico)} + NF FIP {formatCurrency(simNfFip)}.
                   Só valem após a aprovação da medição.
                   {medicoesEmAprovacao.some(m => m.estimado) && ' Valor estimado pelo orçamento — o boletim ainda não pôde ser calculado.'}
                 </>
               ) : (
                 <>
                   Exibindo só medições aprovadas.{' '}
-                  {medicoesEmAprovacao.length} medição(ões) em aprovação ({formatCurrency(simulacao!.total_medicao)}) fora dos totais.
+                  {medicoesEmAprovacao.length} medição(ões) em aprovação (NF serviço {formatCurrency(simNfServico)} + NF FIP {formatCurrency(simNfFip)}) fora dos totais.
                 </>
               )}
             </p>
@@ -562,6 +570,8 @@ export default function DashboardPage() {
             </label>
           </div>
         )}
+
+        {resumoMedicao && <ResumoMedicaoCard r={resumoMedicao} />}
 
         {/* ── Linha 1 · Contrato Global (serviço + material) ── */}
         <KpiSection titulo="Contrato Global" valor={totalContratado} cor={COR_GLOBAL}
@@ -614,7 +624,7 @@ export default function DashboardPage() {
               label="Serviço Medido" icon={TrendingUp} cor={COR_SERVICO}
               valor={formatCurrency(totalServicoMedido)}
               pct={pctServico}
-              sub={<><Pct cor={COR_SERVICO}>{formatPercent(pctServico)}</Pct> do serviço contratado</>}
+              sub={<><Pct cor={COR_SERVICO}>{formatPercent(pctServico)}</Pct> do serviço · bruto, antes da retenção de 5%</>}
               extra={<SimTag valor={simServico} />}
             />
             <KpiCard
@@ -669,395 +679,6 @@ export default function DashboardPage() {
             />
           </div>
         </KpiSection>
-      </div>
-
-      <div className="p-3 sm:p-6 space-y-4 sm:space-y-6">
-        {/* Smart Alerts */}
-        {alertas.length > 0 && (
-          <div className="flex flex-wrap gap-2 mb-6">
-            {alertas.map((a, i) => (
-              <div key={i} className="flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-medium border" style={{
-                background: a.type === 'danger' ? 'rgba(239,68,68,0.12)' : a.type === 'warning' ? 'rgba(245,158,11,0.12)' : 'rgba(59,130,246,0.10)',
-                borderColor: a.type === 'danger' ? 'rgba(239,68,68,0.35)' : a.type === 'warning' ? 'rgba(245,158,11,0.35)' : 'rgba(59,130,246,0.25)',
-                color: a.type === 'danger' ? 'var(--red)' : a.type === 'warning' ? 'var(--amber)' : 'var(--accent)',
-              }}>
-                <span className="w-1.5 h-1.5 rounded-full flex-shrink-0" style={{
-                  background: a.type === 'danger' ? 'var(--red)' : a.type === 'warning' ? 'var(--amber)' : 'var(--accent)',
-                }} />
-                {a.msg}
-              </div>
-            ))}
-          </div>
-        )}
-
-        {/* Charts row */}
-        <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
-          {/* Curva S */}
-          <MaximizableCard
-            title="Curva S — Avanço Físico-Financeiro Acumulado (%)"
-            className="rounded-xl overflow-hidden group"
-            style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}
-          >
-            <div className="px-5 pt-5 pb-3">
-              <h3 className="text-sm font-semibold" style={{ color: 'var(--text-1)' }}>
-                Curva S — Avanço Físico-Financeiro Acumulado (%)
-              </h3>
-            </div>
-            <div className="px-4 pb-5" style={{ background: 'var(--surface-1)', margin: '0 12px 12px', borderRadius: '10px' }}>
-              <ResponsiveContainer width="100%" height={260}>
-                <AreaChart data={curvaSData} margin={{ top: 12, right: 10, left: 0, bottom: 5 }}>
-                  <defs>
-                    <linearGradient id="gradPrev" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#2d3f5c" stopOpacity={0.4} />
-                      <stop offset="95%" stopColor="#2d3f5c" stopOpacity={0.0} />
-                    </linearGradient>
-                    <linearGradient id="gradReal" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#3B82F6" stopOpacity={0.3} />
-                      <stop offset="95%" stopColor="#3B82F6" stopOpacity={0.0} />
-                    </linearGradient>
-                  </defs>
-                  <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
-                  <XAxis
-                    dataKey="mes"
-                    tick={{ fontSize: 10, fill: 'var(--text-3)' }}
-                    interval={2}
-                    axisLine={{ stroke: 'var(--border)' }}
-                    tickLine={false}
-                  />
-                  <YAxis
-                    tick={{ fontSize: 10, fill: 'var(--text-3)' }}
-                    unit="%"
-                    axisLine={{ stroke: 'var(--border)' }}
-                    tickLine={false}
-                  />
-                  <Tooltip
-                    contentStyle={chartTooltipStyle}
-                    formatter={(v) => {
-                      if (v === null || v === undefined) return 'N/D'
-                      const n = typeof v === 'number' ? v : Number(v)
-                      return Number.isFinite(n) ? `${n.toFixed(2).replace('.', ',')}%` : 'N/D'
-                    }}
-                  />
-                  <Legend
-                    iconSize={10}
-                    wrapperStyle={{ fontSize: 11, color: 'var(--text-2)' }}
-                  />
-                  <Area
-                    type="monotone"
-                    dataKey="acumulado_prev"
-                    name="Previsto"
-                    stroke="#2d3f5c"
-                    fill="url(#gradPrev)"
-                    strokeDasharray="5 3"
-                    strokeWidth={2}
-                  />
-                  <Area
-                    type="monotone"
-                    dataKey="acumulado_real"
-                    name="Realizado"
-                    stroke="#3B82F6"
-                    fill="url(#gradReal)"
-                    strokeWidth={2}
-                    connectNulls={false}
-                  />
-                </AreaChart>
-              </ResponsiveContainer>
-            </div>
-          </MaximizableCard>
-
-          {/* Acompanhamento Medição Serviço */}
-          <MaximizableCard
-            title="Acompanhamento Medição Serviço"
-            className="rounded-xl overflow-hidden group"
-            style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}
-          >
-            {/* Cabeçalho + filtros */}
-            <div className="px-5 pt-5 pb-4" style={{ borderBottom: '1px solid var(--border)' }}>
-              <div className="flex items-center justify-between mb-3">
-                <h3 className="text-sm font-semibold" style={{ color: 'var(--text-1)' }}>
-                  Acompanhamento Medição Serviço
-                </h3>
-                <div className="flex items-center gap-1">
-                  {(filtroN1 || filtroN2 || filtroN3) && (
-                    <button
-                      onClick={() => { setFiltroN1(''); setFiltroN2(''); setFiltroN3('') }}
-                      className="text-xs px-2.5 py-1 rounded-lg transition-colors"
-                      style={{ color: 'var(--text-2)', border: '1px solid var(--border)' }}
-                      onMouseEnter={e => { e.currentTarget.style.color = 'var(--text-1)'; e.currentTarget.style.borderColor = '#3B82F6' }}
-                      onMouseLeave={e => { e.currentTarget.style.color = 'var(--text-2)'; e.currentTarget.style.borderColor = 'var(--border)' }}
-                    >
-                      Limpar filtros
-                    </button>
-                  )}
-                </div>
-              </div>
-              {/* 3 selects cascata */}
-              <div className="grid grid-cols-3 gap-2">
-                {/* Filtro 1 — Nível 1 (Grupos) */}
-                <select
-                  value={filtroN1}
-                  onChange={e => { setFiltroN1(e.target.value); setFiltroN2(''); setFiltroN3('') }}
-                  className="text-xs rounded-lg px-2.5 py-1.5 w-full"
-                  style={{
-                    background: 'var(--surface-1)',
-                    border: `1px solid ${filtroN1 ? '#3B82F6' : 'var(--border)'}`,
-                    color: filtroN1 ? 'var(--text-1)' : 'var(--text-3)',
-                    outline: 'none',
-                  }}
-                >
-                  <option value="">Global (todos)</option>
-                  {opcoesN1.map((g: any) => (
-                    <option key={g.id} value={g.id}>{g.codigo} — {g.nome}</option>
-                  ))}
-                </select>
-
-                {/* Filtro 2 — Nível 2 (Tarefas) */}
-                <select
-                  value={filtroN2}
-                  onChange={e => { setFiltroN2(e.target.value); setFiltroN3('') }}
-                  disabled={!filtroN1}
-                  className="text-xs rounded-lg px-2.5 py-1.5 w-full"
-                  style={{
-                    background: 'var(--surface-1)',
-                    border: `1px solid ${filtroN2 ? '#3B82F6' : 'var(--border)'}`,
-                    color: !filtroN1 ? 'var(--text-3)' : filtroN2 ? 'var(--text-1)' : 'var(--text-3)',
-                    outline: 'none',
-                    cursor: !filtroN1 ? 'not-allowed' : 'pointer',
-                  }}
-                >
-                  <option value="">Todos (nível 2)</option>
-                  {opcoesN2.map((t: any) => (
-                    <option key={t.id} value={t.id}>{t.codigo} — {t.nome}</option>
-                  ))}
-                </select>
-
-                {/* Filtro 3 — Nível 3 (Detalhamentos) */}
-                <select
-                  value={filtroN3}
-                  onChange={e => setFiltroN3(e.target.value)}
-                  disabled={!filtroN2}
-                  className="text-xs rounded-lg px-2.5 py-1.5 w-full"
-                  style={{
-                    background: 'var(--surface-1)',
-                    border: `1px solid ${filtroN3 ? '#3B82F6' : 'var(--border)'}`,
-                    color: !filtroN2 ? 'var(--text-3)' : filtroN3 ? 'var(--text-1)' : 'var(--text-3)',
-                    outline: 'none',
-                    cursor: !filtroN2 ? 'not-allowed' : 'pointer',
-                  }}
-                >
-                  <option value="">Todos (nível 3)</option>
-                  {opcoesN3.map((d: any) => (
-                    <option key={d.id} value={d.id}>{d.codigo} — {d.descricao}</option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            {/* Gráfico */}
-            <div className="px-4 pb-5 pt-3" style={{ background: 'var(--surface-1)', margin: '0 12px 12px', borderRadius: '10px' }}>
-              <ResponsiveContainer width="100%" height={220}>
-                <BarChart data={chartAcompData} layout="vertical" margin={{ top: 8, right: 20, left: 10, bottom: 5 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" horizontal={false} />
-                  <XAxis
-                    type="number"
-                    tick={{ fontSize: 10, fill: 'var(--text-3)' }}
-                    tickFormatter={(v) => `${(v / 1000000).toFixed(1)}M`}
-                    axisLine={{ stroke: 'var(--border)' }}
-                    tickLine={false}
-                  />
-                  <YAxis
-                    type="category"
-                    dataKey="nome"
-                    tick={{ fontSize: 9, fill: 'var(--text-3)' }}
-                    width={110}
-                    axisLine={{ stroke: 'var(--border)' }}
-                    tickLine={false}
-                  />
-                  <Tooltip
-                    contentStyle={chartTooltipStyle}
-                    formatter={(v) => formatCurrency(v as number)}
-                  />
-                  <Legend
-                    iconSize={10}
-                    wrapperStyle={{ fontSize: 11, color: 'var(--text-2)' }}
-                  />
-                  <Bar dataKey="contratado" name="Contratado" radius={[0, 3, 3, 0]}>
-                    {chartAcompData.map((entry: any, i: number) => <Cell key={i} fill={`${entry.color}BB`} />)}
-                  </Bar>
-                  <Bar dataKey="medido" name="Medido" radius={[0, 3, 3, 0]}>
-                    {chartAcompData.map((entry: any, i: number) => <Cell key={i} fill={entry.color} />)}
-                  </Bar>
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          </MaximizableCard>
-        </div>
-
-        {/* Contratos + Medições recentes */}
-        <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
-          {/* Contratos */}
-          <MaximizableCard
-            title="Contratos Ativos"
-            className="rounded-xl overflow-hidden group"
-            style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}
-          >
-            <div className="px-5 py-4 flex items-center justify-between" style={{ borderBottom: '1px solid var(--border)' }}>
-              <h3 className="text-sm font-semibold" style={{ color: 'var(--text-1)' }}>Contratos Ativos</h3>
-              <div className="flex items-center gap-1">
-              <Link href="/contratos">
-                <button
-                  className="flex items-center gap-1 text-xs px-2.5 py-1.5 rounded-lg transition-colors"
-                  style={{ color: 'var(--text-2)' }}
-                  onMouseEnter={e => { e.currentTarget.style.color = 'var(--text-1)'; e.currentTarget.style.background = 'var(--surface-3)' }}
-                  onMouseLeave={e => { e.currentTarget.style.color = 'var(--text-2)'; e.currentTarget.style.background = 'transparent' }}
-                >
-                  Ver todos <ArrowRight className="w-3 h-3" />
-                </button>
-              </Link>
-              </div>
-            </div>
-            <div className="p-4 space-y-3">
-              {contratos.map((c: any) => (
-                <Link key={c.contrato_id} href={`/contratos/${c.contrato_id}`}>
-                  <div
-                    className="p-3 rounded-xl transition-all duration-150 cursor-pointer"
-                    style={{
-                      background: 'var(--surface-1)',
-                      border: '1px solid var(--border)',
-                    }}
-                    onMouseEnter={e => {
-                      e.currentTarget.style.borderColor = 'rgba(59,130,246,0.50)'
-                      e.currentTarget.style.background = 'var(--surface-3)'
-                    }}
-                    onMouseLeave={e => {
-                      e.currentTarget.style.borderColor = 'var(--border)'
-                      e.currentTarget.style.background = 'var(--surface-1)'
-                    }}
-                  >
-                    <div className="flex items-start justify-between mb-2">
-                      <div>
-                        <p className="font-semibold text-sm" style={{ color: 'var(--text-1)' }}>{c.numero}</p>
-                        <p className="text-xs line-clamp-1 mt-0.5" style={{ color: 'var(--text-3)' }}>{c.descricao}</p>
-                      </div>
-                      <Badge className={getContratoStatusColor(c.status)}>
-                        {CONTRATO_STATUS_LABELS[c.status as keyof typeof CONTRATO_STATUS_LABELS]}
-                      </Badge>
-                    </div>
-                    <div className="space-y-1.5">
-                      <div className="flex justify-between text-xs" style={{ color: 'var(--text-3)' }}>
-                        <span>Avanço financeiro</span>
-                        <span className="font-semibold" style={{ color: 'var(--text-2)' }}>
-                          {formatPercent(c.percentual_medido || 0)}
-                        </span>
-                      </div>
-                      {/* Custom progress bar */}
-                      <div className="h-1.5 rounded-full overflow-hidden" style={{ background: 'var(--surface-3)' }}>
-                        <div
-                          className="h-full rounded-full"
-                          style={{
-                            width: `${Math.min(c.percentual_medido || 0, 100)}%`,
-                            background: 'linear-gradient(90deg, #2563EB, #06B6D4)',
-                          }}
-                        />
-                      </div>
-                      <div className="flex justify-between text-xs mt-1">
-                        <span style={{ color: 'var(--text-3)' }}>
-                          Medido:{' '}
-                          <span className="font-medium" style={{ color: 'var(--text-2)' }}>
-                            {formatCurrency(c.valor_medido || 0)}
-                          </span>
-                        </span>
-                        <span style={{ color: 'var(--text-3)' }}>
-                          Saldo:{' '}
-                          <span className="font-medium" style={{ color: 'var(--text-2)' }}>
-                            {formatCurrency(c.saldo || 0)}
-                          </span>
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                </Link>
-              ))}
-            </div>
-          </MaximizableCard>
-
-          {/* Medições Recentes */}
-          <MaximizableCard
-            title="Medições Recentes"
-            className="rounded-xl overflow-hidden group"
-            style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}
-          >
-            <div className="px-5 py-4 flex items-center justify-between" style={{ borderBottom: '1px solid var(--border)' }}>
-              <h3 className="text-sm font-semibold" style={{ color: 'var(--text-1)' }}>Medições Recentes</h3>
-              <div className="flex items-center gap-1">
-              <Link href="/aprovacoes">
-                <button
-                  className="flex items-center gap-1 text-xs px-2.5 py-1.5 rounded-lg transition-colors"
-                  style={{ color: 'var(--text-2)' }}
-                  onMouseEnter={e => { e.currentTarget.style.color = 'var(--text-1)'; e.currentTarget.style.background = 'var(--surface-3)' }}
-                  onMouseLeave={e => { e.currentTarget.style.color = 'var(--text-2)'; e.currentTarget.style.background = 'transparent' }}
-                >
-                  Fila de aprovação <ArrowRight className="w-3 h-3" />
-                </button>
-              </Link>
-              </div>
-            </div>
-            <div className="p-4">
-              <div className="space-y-1">
-                {medicoesRecentes.map((m: any) => (
-                  <Link key={m.id} href={`/contratos/${m.contrato?.id}/medicoes/${m.id}`}>
-                    <div
-                      className="flex items-center gap-3 p-2.5 rounded-xl transition-all duration-150 cursor-pointer"
-                      style={{ border: '1px solid transparent' }}
-                      onMouseEnter={e => {
-                        e.currentTarget.style.background = 'var(--surface-3)'
-                        e.currentTarget.style.borderColor = 'var(--border)'
-                      }}
-                      onMouseLeave={e => {
-                        e.currentTarget.style.background = 'transparent'
-                        e.currentTarget.style.borderColor = 'transparent'
-                      }}
-                    >
-                      <div
-                        className="w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0"
-                        style={{ background: 'rgba(59,130,246,0.12)' }}
-                      >
-                        <span
-                          className="text-xs font-bold"
-                          style={{
-                            background: 'linear-gradient(90deg, #3B82F6, #06B6D4)',
-                            WebkitBackgroundClip: 'text',
-                            WebkitTextFillColor: 'transparent',
-                          }}
-                        >
-                          #{String(m.numero).padStart(2, '0')}
-                        </span>
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="text-sm font-medium" style={{ color: 'var(--text-1)' }}>
-                            Medição {m.periodo_referencia}
-                          </span>
-                          <Badge className={`${getMedicaoStatusColor(m.status as MedicaoStatus)} text-[10px]`}>
-                            {MEDICAO_STATUS_LABELS[m.status as MedicaoStatus]}
-                          </Badge>
-                        </div>
-                        <p className="text-xs" style={{ color: 'var(--text-3)' }}>{m.contrato?.numero}</p>
-                      </div>
-                      {/* `valor_total_exibicao` reconstrói mat + serv na mesma
-                          régua dos cards; sem ele a MED-001 (fórmula antiga,
-                          só serviço) aparece ao lado da MED-004 (mat + serv)
-                          como se fossem comparáveis. Ver /api/dashboard. */}
-                      <span className="text-sm font-semibold flex-shrink-0" style={{ color: 'var(--text-1)' }}>
-                        {formatCurrency(m.valor_total_exibicao ?? m.valor_total)}
-                      </span>
-                    </div>
-                  </Link>
-                ))}
-              </div>
-            </div>
-          </MaximizableCard>
-        </div>
       </div>
 
     </div>

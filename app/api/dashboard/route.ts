@@ -57,7 +57,7 @@ export async function GET() {
         `)
         .eq('status', 'aprovado'),
       admin.from('medicoes')
-        .select(`id, numero, status, contrato_id, periodo_referencia,
+        .select(`id, numero, status, contrato_id, periodo_referencia, material_fat_direto_id,
           medicao_itens (
             quantidade_medida,
             detalhamento:detalhamentos ( valor_material_unit, valor_servico_unit )
@@ -288,18 +288,41 @@ export async function GET() {
     // como está. Se o cálculo falhar (ex.: Informakon pendente), cai no
     // cálculo ao vivo itens × preço unitário, igual ao das aprovadas antigas.
     const pctRetencaoPadrao = 5
+    const r2 = (n: number) => Math.round(n * 100) / 100
+
+    // NF FIP da medição: o pedido `fip_material` criado no portão 1 e ligado
+    // em `medicoes.material_fat_direto_id`. Antes do portão 1 ainda não há
+    // pedido — vale o "FIP precisa emitir" do boletim.
+    async function valorPedidoFip(pedidoId: string | null | undefined): Promise<number | null> {
+      if (!pedidoId) return null
+      const { data } = await admin
+        .from('solicitacoes_fat_direto')
+        .select('valor_total, deletado_em')
+        .eq('id', pedidoId)
+        .maybeSingle()
+      if (!data || (data as any).deletado_em) return null
+      return Number((data as any).valor_total || 0)
+    }
+
     const simMedicoes = await Promise.all(
       ((medicoesEmAprovacao || []) as any[]).map(async (m) => {
         let mat = 0
         let serv = 0
         let ret = 0
         let estimado = false
+        // O que a FIP fatura nesta medição: NF de serviço (Wave, líquida) +
+        // NF de material FIP. Nunca o contratual — ele inclui material de
+        // terceiros pago direto ao fornecedor e cria expectativa errada.
+        let nfServico = 0
+        let nfFip = 0
         try {
           const info = await calcularInformaconData(admin, String(m.contrato_id), String(m.id))
           if (!info) throw new Error('sem dados')
           mat = info.totais.material_medido
           serv = info.totais.servico_medido
           ret = info.totais.retencao
+          nfServico = info.totais.servico_liquido
+          nfFip = (await valorPedidoFip(m.material_fat_direto_id)) ?? info.totais.fip_faturar
         } catch {
           estimado = true
           for (const it of (m.medicao_itens || []) as any[]) {
@@ -308,8 +331,9 @@ export async function GET() {
             serv += qtde * Number(it.detalhamento?.valor_servico_unit || 0)
           }
           ret = (mat + serv) * (pctRetencaoPadrao / 100)
+          nfServico = serv - ret
+          nfFip = (await valorPedidoFip(m.material_fat_direto_id)) ?? 0
         }
-        const r2 = (n: number) => Math.round(n * 100) / 100
         return {
           id: m.id,
           numero: m.numero,
@@ -320,10 +344,59 @@ export async function GET() {
           servico: r2(serv),
           total: r2(mat + serv),
           retencao: r2(ret),
+          nf_servico: r2(nfServico),
+          nf_fip: r2(nfFip),
           estimado,
         }
       }),
     )
+
+    // Card "Resumo da Medição": a medição em aberto (a de número maior) ou,
+    // sem nenhuma, a última aprovada. Aprovada usa os valores congelados do
+    // Informakon (líquido da NF Wave e retenção gravados na aprovação).
+    let resumoMedicao: {
+      id: string; numero: number; status: string; contrato_id: string
+      periodo_referencia: string | null; em_aberto: boolean
+      nf_servico: number; nf_fip: number; total_fip: number; retencao: number; estimado: boolean
+    } | null = null
+    if (simMedicoes.length > 0) {
+      const m = [...simMedicoes].sort((a, b) => b.numero - a.numero)[0]
+      resumoMedicao = {
+        id: m.id, numero: m.numero, status: m.status, contrato_id: m.contrato_id,
+        periodo_referencia: m.periodo_referencia, em_aberto: true,
+        nf_servico: m.nf_servico, nf_fip: m.nf_fip, total_fip: r2(m.nf_servico + m.nf_fip),
+        retencao: m.retencao, estimado: m.estimado,
+      }
+    } else {
+      const { data: ult } = await admin
+        .from('medicoes')
+        .select('id, numero, status, contrato_id, periodo_referencia, informakon_liquido, valor_retencao_garantia, material_fat_direto_id')
+        .eq('status', 'aprovado')
+        .order('numero', { ascending: false })
+        .limit(1)
+        .maybeSingle()
+      if (ult) {
+        const u = ult as any
+        let nfServico = u.informakon_liquido != null ? Number(u.informakon_liquido) : NaN
+        let retencao = Number(u.valor_retencao_garantia || 0)
+        let estimado = false
+        if (!Number.isFinite(nfServico)) {
+          // Aprovada antes da migration 086: sem líquido congelado.
+          try {
+            const info = await calcularInformaconData(admin, String(u.contrato_id), String(u.id))
+            nfServico = info?.totais.servico_liquido ?? 0
+            retencao = retencao || (info?.totais.retencao ?? 0)
+          } catch { nfServico = 0; estimado = true }
+        }
+        const nfFip = (await valorPedidoFip(u.material_fat_direto_id)) ?? 0
+        resumoMedicao = {
+          id: u.id, numero: u.numero, status: u.status, contrato_id: u.contrato_id,
+          periodo_referencia: u.periodo_referencia, em_aberto: false,
+          nf_servico: r2(nfServico), nf_fip: r2(nfFip), total_fip: r2(nfServico + nfFip),
+          retencao: r2(retencao), estimado,
+        }
+      }
+    }
     const simPorContrato: Record<string, number> = {}
     for (const m of simMedicoes) {
       const k = String(m.contrato_id)
@@ -333,6 +406,7 @@ export async function GET() {
       Math.round(simMedicoes.reduce((a, m) => a + m[k], 0) * 100) / 100
 
     return NextResponse.json({
+      resumo_medicao: resumoMedicao,
       simulacao: {
         medicoes: simMedicoes,
         total_material: somaSim('material'),
