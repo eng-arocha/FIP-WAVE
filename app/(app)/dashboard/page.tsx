@@ -101,11 +101,50 @@ interface Simulacao {
   por_contrato: Record<string, number>
 }
 
-/** Grupo de cards com título pequeno — separa Contrato de Faturamento Direto. */
-function KpiSection({ titulo, children }: { titulo: string; children: ReactNode }) {
+/** Uma cor por linha de cards: o olho agrupa pela cor, não pelo card. */
+const COR_GLOBAL = '#3B82F6'
+const COR_SERVICO = '#10B981'
+const COR_MATERIAL = '#F59E0B'
+
+/** Fatia da barra de composição no cabeçalho de cada linha. */
+interface Fatia { rotulo: string; valor: number; cor: string }
+
+/**
+ * Linha de cards (Contrato Global / Serviço / Material). O cabeçalho traz o
+ * valor contratado da linha e uma barra empilhada com a composição — as
+ * fatias somam o contratado, então dá pra ler o andamento num relance.
+ */
+function KpiSection({ titulo, valor, cor, fatias, children }: {
+  titulo: string
+  valor: number
+  cor: string
+  fatias: Fatia[]
+  children: ReactNode
+}) {
+  const total = valor > 0 ? valor : 1
   return (
-    <section>
-      <p className="text-[10px] font-semibold uppercase tracking-wider mb-1.5" style={{ color: 'var(--text-3)' }}>{titulo}</p>
+    <section className="rounded-xl p-2.5 sm:p-3" style={{ border: '1px solid var(--border)', borderLeft: `3px solid ${cor}`, background: 'var(--surface-1)' }}>
+      <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-4 mb-2">
+        <p className="text-[11px] font-bold uppercase tracking-wider whitespace-nowrap" style={{ color: cor }}>
+          {titulo} · <span style={{ color: 'var(--text-1)' }}>{formatCurrency(valor)}</span>
+        </p>
+        <div className="flex-1 min-w-0">
+          <div className="h-1.5 rounded-full overflow-hidden flex" style={{ background: 'var(--border)' }}>
+            {fatias.map(f => (
+              <div key={f.rotulo} title={`${f.rotulo}: ${formatCurrency(f.valor)}`}
+                style={{ width: `${Math.max(0, Math.min(100, f.valor / total * 100))}%`, background: f.cor }} />
+            ))}
+          </div>
+          <div className="flex flex-wrap gap-x-3 mt-1">
+            {fatias.map(f => (
+              <span key={f.rotulo} className="text-[10px] flex items-center gap-1" style={{ color: 'var(--text-3)' }}>
+                <span className="w-2 h-2 rounded-sm inline-block" style={{ background: f.cor }} />
+                {f.rotulo} {formatPercent(f.valor / total * 100)}
+              </span>
+            ))}
+          </div>
+        </div>
+      </div>
       {children}
     </section>
   )
@@ -120,7 +159,7 @@ function Pct({ cor, children }: { cor: string; children: ReactNode }) {
  * Card de KPI do topo. `pct` desenha a barra de progresso (0–100, cortada nas
  * pontas); `title` vira o tooltip com a fórmula do número.
  */
-function KpiCard({ href, label, valor, valorCor, cor, icon: Icon, sub, extra, pct, title }: {
+function KpiCard({ href, label, valor, valorCor, cor, icon: Icon, sub, extra, pct, title, destaque }: {
   href: string
   label: string
   valor: string
@@ -131,13 +170,16 @@ function KpiCard({ href, label, valor, valorCor, cor, icon: Icon, sub, extra, pc
   extra?: ReactNode
   pct?: number
   title?: string
+  /** Saldos: fundo tingido pra o olho achar "o que falta" em cada linha. */
+  destaque?: boolean
 }) {
+  const bordaBase = destaque ? `${cor}66` : 'var(--border)'
   return (
     <Link href={href}>
       <div className="rounded-xl p-3 sm:p-4 transition-all duration-200 cursor-pointer h-full flex flex-col"
-        style={{ background: 'var(--surface-2)', border: '1px solid var(--border)', borderBottom: `2px solid ${cor}80` }}
+        style={{ background: destaque ? `${cor}14` : 'var(--surface-2)', border: `1px solid ${bordaBase}`, borderBottom: `2px solid ${cor}80` }}
         onMouseEnter={e => (e.currentTarget.style.borderColor = cor)}
-        onMouseLeave={e => (e.currentTarget.style.borderColor = 'var(--border)')}
+        onMouseLeave={e => (e.currentTarget.style.borderColor = bordaBase)}
         title={title}>
         <div className="flex items-start justify-between flex-1">
           <div className="min-w-0">
@@ -334,6 +376,15 @@ export default function DashboardPage() {
   // pedido pelo que não foi devolvido (mesma régua do Saldo Global).
   const saldoASolicitar    = valorMaterialDireto - totalSolAprovadas - totalSolEncerradas
   const pctSaldoASolicitar = valorMaterialDireto > 0 ? (saldoASolicitar / valorMaterialDireto * 100) : 0
+  // Linha global: serviço consome quando é medido; material, quando o pedido
+  // é aprovado. Total Solicitado + Saldo Global = Total Contrato.
+  const totalSolicitado    = totalServicoMedido + totalSolAprovadas + totalSolEncerradas
+  const pctSolicitado      = totalContratado > 0 ? (totalSolicitado / totalContratado * 100) : 0
+  const saldoAMedir        = valorServicos - totalServicoMedido
+  const pctSaldoAMedir     = valorServicos > 0 ? (saldoAMedir / valorServicos * 100) : 0
+  // NF lançada no pedido encerrado também é material faturado; assim as três
+  // fatias da linha de material somam o contratado.
+  const nfMaterialTotal    = totalNfFatDireto + totalSolEncerradas
 
   // ID do primeiro contrato ativo (para link direto)
   const primeiroContratoId = contratos[0]?.id ?? ''
@@ -465,26 +516,27 @@ export default function DashboardPage() {
         }
       />
 
-      {/* ── Sticky KPI bar ──
-          2 blocos com título.
-          Contrato — Total, Saldo Global, Medição de Serviço, Medição Total, Retenção
-          Faturamento Direto — Sol. Aprovadas, NF Lançadas, A Faturar, Fat. Direto Medido
+      {/* ── KPIs em 3 linhas ──
+          Contrato Global — Total Contrato, Total Solicitado, Saldo Global, Retenção
+          Serviço (Wave)  — Serviço Medido, Saldo a Medir
+          Material        — Pedidos Aprovados, NF Lançadas, A Faturar, Saldo a Solicitar
+          Não é sticky: três linhas ocupariam metade da tela ao rolar.
        */}
-      <div className="sticky top-14 z-10 px-3 sm:px-6 py-3 border-b space-y-2 sm:space-y-3" style={{ background: 'var(--background)', borderColor: 'var(--border)' }}>
+      <div className="px-3 sm:px-6 py-3 border-b space-y-2 sm:space-y-3" style={{ background: 'var(--background)', borderColor: 'var(--border)' }}>
         {/* ── Aviso + chave da simulação de medição em aprovação ── */}
         {temSimulacao && (
-          <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 px-3 py-2 rounded-lg text-xs border"
+          <div className={`flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 px-3 py-2.5 rounded-lg border ${sim ? 'text-sm' : 'text-xs'}`}
             style={{
-              background: sim ? 'rgba(245,158,11,0.12)' : 'var(--surface-2)',
-              borderColor: sim ? 'rgba(245,158,11,0.35)' : 'var(--border)',
-              color: 'var(--text-2)',
+              background: sim ? 'rgba(245,158,11,0.16)' : 'var(--surface-2)',
+              border: sim ? '2px solid var(--amber)' : '1px solid var(--border)',
+              color: 'var(--text-1)',
             }}>
-            <FlaskConical className="w-4 h-4 flex-shrink-0 hidden sm:block" style={{ color: 'var(--amber)' }} />
+            <FlaskConical className="w-5 h-5 flex-shrink-0 hidden sm:block" style={{ color: 'var(--amber)' }} />
             <p className="flex-1 min-w-0">
               {sim ? (
                 <>
-                  <span className="font-semibold" style={{ color: 'var(--amber)' }}>Simulação:</span>{' '}
-                  os valores de medição incluem{' '}
+                  <span className="font-bold" style={{ color: 'var(--amber)' }}>Medição em aberto considerada como aprovada:</span>{' '}
+                  os cards incluem{' '}
                   {medicoesEmAprovacao.map((m, i) => (
                     <span key={m.id}>
                       {i > 0 && ', '}
@@ -511,84 +563,109 @@ export default function DashboardPage() {
           </div>
         )}
 
-        {/* ── Bloco Contrato: o contrato inteiro (mat + serv) ── */}
-        <KpiSection titulo="Contrato">
+        {/* ── Linha 1 · Contrato Global (serviço + material) ── */}
+        <KpiSection titulo="Contrato Global" valor={totalContratado} cor={COR_GLOBAL}
+          fatias={[
+            { rotulo: 'Serviço medido', valor: totalServicoMedido, cor: COR_SERVICO },
+            { rotulo: 'Material pedido', valor: totalSolAprovadas + totalSolEncerradas, cor: COR_MATERIAL },
+          ]}>
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3">
             <KpiCard
               href={primeiroContratoId ? `/contratos/${primeiroContratoId}/estrutura` : '/contratos'}
-              label="Total Contrato" icon={FileText} cor="#3B82F6" valorCor="var(--text-1)"
+              label="Total Contrato" icon={FileText} cor={COR_GLOBAL} valorCor="var(--text-1)"
               valor={formatCurrency(totalContratado)}
-              sub={<span style={{ color: '#3B82F6' }}>Serviço {formatCurrency(valorServicos)} + material {formatCurrency(valorFatDireto)}</span>}
-            />
-            <KpiCard
-              href="/documentos/medicoes-servico"
-              label="Total Medido (Material + Serviço)" icon={BarChart3} cor="#A855F7"
-              valor={formatCurrency(totalMedicao)}
-              pct={pctMedicaoTotal}
-              sub={<><Pct cor="#A855F7">{formatPercent(pctMedicaoTotal)}</Pct> do contrato · serviço {formatCurrency(totalServicoMedido)} + material {formatCurrency(totalMaterialMedido)}</>}
-              extra={<SimTag valor={simTotal} />}
+              sub={<>Serviço {formatCurrency(valorServicos)} + material {formatCurrency(valorFatDireto)}</>}
             />
             <KpiCard
               href={primeiroContratoId ? `/contratos/${primeiroContratoId}/estrutura?tab=financeiro` : '/contratos'}
-              label="Saldo Global (Serviço + Material)" icon={DollarSign} cor="#475569"
-              valorCor={totalSaldo < 0 ? '#EF4444' : 'var(--text-1)'}
+              label="Total Solicitado" icon={CheckCircle2} cor={COR_GLOBAL}
+              valor={formatCurrency(totalSolicitado)}
+              pct={pctSolicitado}
+              sub={<><Pct cor={COR_GLOBAL}>{formatPercent(pctSolicitado)}</Pct> do contrato · serviço medido {formatCurrency(totalServicoMedido)} + pedidos de material {formatCurrency(totalSolAprovadas + totalSolEncerradas)}</>}
+              extra={<SimTag valor={simServico} />}
+            />
+            <KpiCard
+              href={primeiroContratoId ? `/contratos/${primeiroContratoId}/estrutura?tab=financeiro` : '/contratos'}
+              label="Saldo Global" icon={DollarSign} cor={COR_GLOBAL} destaque
+              valorCor={totalSaldo < 0 ? '#EF4444' : undefined}
               valor={formatCurrency(animatedSaldo)}
               pct={pctSaldo}
-              sub={<><Pct cor="var(--text-2)">{formatPercent(pctSaldo)}</Pct> do contrato · contrato − serviço medido − pedidos de material</>}
+              sub={<><Pct cor={COR_GLOBAL}>{formatPercent(pctSaldo)}</Pct> do contrato · a medir {formatCurrency(saldoAMedir)} + a solicitar {formatCurrency(saldoASolicitar)}</>}
               extra={<SimTag valor={-simServico} />}
               title={`Contrato ${formatCurrency(totalContratado)} − serviço medido ${formatCurrency(totalServicoMedido)} − pedidos aprovados ${formatCurrency(totalSolAprovadas)}${totalSolEncerradas > 0 ? ` − pedidos encerrados ${formatCurrency(totalSolEncerradas)}` : ''}`}
             />
             <KpiCard
               href="/documentos/retencoes"
-              label="Retenção Global Acumulada" icon={ShieldCheck} cor="#818CF8"
+              label="Retenção Acumulada" icon={ShieldCheck} cor={COR_GLOBAL}
               valor={formatCurrency(animatedRetencao)}
               pct={pctRetencao}
-              sub={<>5% do total medido (mat + serv) · já incluso na medição, descontado na NF Wave</>}
-              extra={
-                <>
-                  <p className="text-[10px]" style={{ color: 'var(--text-3)' }}>
-                    <Pct cor="#818CF8">{formatPercent(pctRetencao)}</Pct> de {formatCurrency(retencaoPrevistaFinal)} previsto
-                  </p>
-                  <SimTag valor={simRetencao} />
-                </>
-              }
+              sub={<><Pct cor={COR_GLOBAL}>{formatPercent(pctRetencao)}</Pct> de {formatCurrency(retencaoPrevistaFinal)} previstos · 5% de mat + serv</>}
+              extra={<SimTag valor={simRetencao} />}
             />
           </div>
         </KpiSection>
 
-        {/* ── Bloco Faturamento Direto: pedido → NF → medido ── */}
-        <KpiSection titulo={`Faturamento Direto · ${formatCurrency(valorFatDireto)}`}>
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3">
+        {/* ── Linha 2 · Serviço (Wave) ── */}
+        <KpiSection titulo="Serviço (Wave)" valor={valorServicos} cor={COR_SERVICO}
+          fatias={[{ rotulo: 'Medido', valor: totalServicoMedido, cor: COR_SERVICO }]}>
+          <div className="grid grid-cols-2 gap-2 sm:gap-3">
             <KpiCard
-              href="/documentos/faturamento-direto?view=aprovadas"
-              label="Sol. Aprovadas" icon={CheckCircle2} cor="#F59E0B"
-              valor={formatCurrency(animatedSolAprovadas)}
-              pct={pctAprovadas}
-              sub={<><Pct cor="#F59E0B">{formatPercent(pctAprovadas)}</Pct> de {formatCurrency(valorFatDireto)} (fat. direto) → ver aprovadas</>}
-            />
-            <KpiCard
-              href="/documentos/faturamento-direto?view=com-nf"
-              label="NF Lançadas" icon={Receipt} cor="#6366F1"
-              valor={formatCurrency(animatedNfsLancadas)}
-              pct={pctNfs}
-              sub={<><Pct cor="#6366F1">{formatPercent(pctNfs)}</Pct> de {formatCurrency(valorFatDireto)} (fat. direto) → ver NFs</>}
-            />
-            <KpiCard
-              href="/documentos/faturamento-direto?view=aprovadas"
-              label="A Faturar" icon={Clock} cor="#F97316"
-              valor={formatCurrency(totalAFaturar)}
-              pct={pctAFaturar}
-              sub={<><Pct cor="#F97316">{formatPercent(pctAFaturar)}</Pct> dos pedidos aprovados ainda sem NF</>}
-              title={`Sol. aprovadas ${formatCurrency(totalSolAprovadas)} − NFs dessas solicitações ${formatCurrency(totalNfFatDireto)}`}
+              href="/documentos/medicoes-servico"
+              label="Serviço Medido" icon={TrendingUp} cor={COR_SERVICO}
+              valor={formatCurrency(totalServicoMedido)}
+              pct={pctServico}
+              sub={<><Pct cor={COR_SERVICO}>{formatPercent(pctServico)}</Pct> do serviço contratado</>}
+              extra={<SimTag valor={simServico} />}
             />
             <KpiCard
               href={primeiroContratoId ? `/contratos/${primeiroContratoId}` : '/contratos'}
-              label="Saldo a Solicitar" icon={Package} cor="#06B6D4"
+              label="Saldo a Medir" icon={DollarSign} cor={COR_SERVICO} destaque
+              valorCor={saldoAMedir < 0 ? '#EF4444' : undefined}
+              valor={formatCurrency(saldoAMedir)}
+              pct={pctSaldoAMedir}
+              sub={<><Pct cor={COR_SERVICO}>{formatPercent(pctSaldoAMedir)}</Pct> do serviço · contratado − medido</>}
+              extra={<SimTag valor={-simServico} />}
+            />
+          </div>
+        </KpiSection>
+
+        {/* ── Linha 3 · Material (Faturamento Direto): pedido → NF → saldo ── */}
+        <KpiSection titulo="Material (Faturamento Direto)" valor={valorFatDireto} cor={COR_MATERIAL}
+          fatias={[
+            { rotulo: 'NF lançada', valor: nfMaterialTotal, cor: COR_MATERIAL },
+            { rotulo: 'A faturar', valor: totalAFaturar, cor: `${COR_MATERIAL}80` },
+          ]}>
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3">
+            <KpiCard
+              href="/documentos/faturamento-direto?view=aprovadas"
+              label="Pedidos Aprovados" icon={CheckCircle2} cor={COR_MATERIAL}
+              valor={formatCurrency(animatedSolAprovadas)}
+              pct={pctAprovadas}
+              sub={<><Pct cor={COR_MATERIAL}>{formatPercent(pctAprovadas)}</Pct> do material → ver pedidos</>}
+            />
+            <KpiCard
+              href="/documentos/faturamento-direto?view=com-nf"
+              label="NF Lançadas" icon={Receipt} cor={COR_MATERIAL}
+              valor={formatCurrency(animatedNfsLancadas)}
+              pct={pctNfs}
+              sub={<><Pct cor={COR_MATERIAL}>{formatPercent(pctNfs)}</Pct> do material → ver NFs</>}
+            />
+            <KpiCard
+              href="/documentos/faturamento-direto?view=aprovadas"
+              label="A Faturar" icon={Clock} cor={COR_MATERIAL}
+              valor={formatCurrency(totalAFaturar)}
+              pct={pctAFaturar}
+              sub={<><Pct cor={COR_MATERIAL}>{formatPercent(pctAFaturar)}</Pct> dos pedidos aprovados ainda sem NF</>}
+              title={`Pedidos aprovados ${formatCurrency(totalSolAprovadas)} − NFs desses pedidos ${formatCurrency(totalNfFatDireto)}`}
+            />
+            <KpiCard
+              href={primeiroContratoId ? `/contratos/${primeiroContratoId}` : '/contratos'}
+              label="Saldo a Solicitar" icon={Package} cor={COR_MATERIAL} destaque
               valorCor={saldoASolicitar < 0 ? '#EF4444' : undefined}
               valor={formatCurrency(saldoASolicitar)}
               pct={pctSaldoASolicitar}
-              sub={<><Pct cor="#06B6D4">{formatPercent(pctSaldoASolicitar)}</Pct> de {formatCurrency(valorFatDireto)} (fat. direto) ainda a pedir</>}
-              title={`Fat. direto ${formatCurrency(valorFatDireto)} − pedidos aprovados ${formatCurrency(totalSolAprovadas)}${totalSolEncerradas > 0 ? ` − pedidos encerrados ${formatCurrency(totalSolEncerradas)}` : ''}`}
+              sub={<><Pct cor={COR_MATERIAL}>{formatPercent(pctSaldoASolicitar)}</Pct> do material · ainda falta pedir</>}
+              title={`Material ${formatCurrency(valorFatDireto)} − pedidos aprovados ${formatCurrency(totalSolAprovadas)}${totalSolEncerradas > 0 ? ` − pedidos encerrados ${formatCurrency(totalSolEncerradas)}` : ''}`}
             />
           </div>
         </KpiSection>
