@@ -330,6 +330,10 @@ export default function DashboardPage() {
   const pctMedicaoTotal   = totalContratado > 0       ? (totalMedicao        / totalContratado       * 100) : 0
   const pctRetencao       = retencaoPrevistaFinal > 0 ? (totalRetencao       / retencaoPrevistaFinal * 100) : 0
   const pctAFaturar       = totalSolAprovadas > 0     ? (totalAFaturar       / totalSolAprovadas     * 100) : 0
+  // Material do contrato que ainda não virou pedido. Encerrado conta como
+  // pedido pelo que não foi devolvido (mesma régua do Saldo Global).
+  const saldoASolicitar    = valorMaterialDireto - totalSolAprovadas - totalSolEncerradas
+  const pctSaldoASolicitar = valorMaterialDireto > 0 ? (saldoASolicitar / valorMaterialDireto * 100) : 0
 
   // ID do primeiro contrato ativo (para link direto)
   const primeiroContratoId = contratos[0]?.id ?? ''
@@ -509,44 +513,34 @@ export default function DashboardPage() {
 
         {/* ── Bloco Contrato: o contrato inteiro (mat + serv) ── */}
         <KpiSection titulo="Contrato">
-          <div className="grid grid-cols-2 lg:grid-cols-5 gap-2 sm:gap-3">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3">
             <KpiCard
               href={primeiroContratoId ? `/contratos/${primeiroContratoId}/estrutura` : '/contratos'}
-              label="Total Contratado" icon={FileText} cor="#3B82F6" valorCor="var(--text-1)"
+              label="Total Contrato" icon={FileText} cor="#3B82F6" valorCor="var(--text-1)"
               valor={formatCurrency(totalContratado)}
-              sub={<span style={{ color: '#3B82F6' }}>{Math.round(animatedTotalContratos)} contrato(s) · ver estrutura →</span>}
-              title={`Serviços ${formatCurrency(valorServicos)} + fat. direto ${formatCurrency(valorFatDireto)}`}
+              sub={<span style={{ color: '#3B82F6' }}>Serviço {formatCurrency(valorServicos)} + material {formatCurrency(valorFatDireto)}</span>}
+            />
+            <KpiCard
+              href="/documentos/medicoes-servico"
+              label="Total Medido (Material + Serviço)" icon={BarChart3} cor="#A855F7"
+              valor={formatCurrency(totalMedicao)}
+              pct={pctMedicaoTotal}
+              sub={<><Pct cor="#A855F7">{formatPercent(pctMedicaoTotal)}</Pct> do contrato · serviço {formatCurrency(totalServicoMedido)} + material {formatCurrency(totalMaterialMedido)}</>}
+              extra={<SimTag valor={simTotal} />}
             />
             <KpiCard
               href={primeiroContratoId ? `/contratos/${primeiroContratoId}/estrutura?tab=financeiro` : '/contratos'}
-              label="Saldo Global" icon={DollarSign} cor="#475569"
+              label="Saldo Global (Serviço + Material)" icon={DollarSign} cor="#475569"
               valorCor={totalSaldo < 0 ? '#EF4444' : 'var(--text-1)'}
               valor={formatCurrency(animatedSaldo)}
               pct={pctSaldo}
-              sub={<><Pct cor="var(--text-2)">{formatPercent(pctSaldo)}</Pct> do contrato · contrato − serviço medido − pedidos aprovados</>}
+              sub={<><Pct cor="var(--text-2)">{formatPercent(pctSaldo)}</Pct> do contrato · contrato − serviço medido − pedidos de material</>}
               extra={<SimTag valor={-simServico} />}
               title={`Contrato ${formatCurrency(totalContratado)} − serviço medido ${formatCurrency(totalServicoMedido)} − pedidos aprovados ${formatCurrency(totalSolAprovadas)}${totalSolEncerradas > 0 ? ` − pedidos encerrados ${formatCurrency(totalSolEncerradas)}` : ''}`}
             />
             <KpiCard
-              href="/documentos/medicoes-servico"
-              label="Medição de Serviço" icon={TrendingUp} cor="#10B981" valorCor="var(--green)"
-              valor={formatCurrency(totalServicoMedido)}
-              pct={pctServico}
-              sub={<><Pct cor="#10B981">{formatPercent(pctServico)}</Pct> de {formatCurrency(valorServicos)} (serviços)</>}
-              extra={<SimTag valor={simServico} />}
-            />
-            <KpiCard
-              href="/documentos/medicoes-servico"
-              label="Medição Total" icon={BarChart3} cor="#A855F7"
-              valor={formatCurrency(totalMedicao)}
-              pct={pctMedicaoTotal}
-              sub={<><Pct cor="#A855F7">{formatPercent(pctMedicaoTotal)}</Pct> de {formatCurrency(totalContratado)} (contrato · mat + serv)</>}
-              extra={<SimTag valor={simTotal} />}
-              title={`Serviço medido ${formatCurrency(totalServicoMedido)} + fat. direto medido ${formatCurrency(totalMaterialMedido)}`}
-            />
-            <KpiCard
               href="/documentos/retencoes"
-              label="Retenção Contratual (5%)" icon={ShieldCheck} cor="#818CF8"
+              label="Retenção Global Acumulada" icon={ShieldCheck} cor="#818CF8"
               valor={formatCurrency(animatedRetencao)}
               pct={pctRetencao}
               sub={<>5% do total medido (mat + serv) · já incluso na medição, descontado na NF Wave</>}
@@ -588,12 +582,13 @@ export default function DashboardPage() {
               title={`Sol. aprovadas ${formatCurrency(totalSolAprovadas)} − NFs dessas solicitações ${formatCurrency(totalNfFatDireto)}`}
             />
             <KpiCard
-              href="/documentos/faturamento-direto?view=aprovadas"
-              label="Fat. Direto Medido" icon={Package} cor="#06B6D4"
-              valor={formatCurrency(totalMaterialMedido)}
-              pct={pctMaterialMedido}
-              sub={<><Pct cor="#06B6D4">{formatPercent(pctMaterialMedido)}</Pct> de {formatCurrency(valorFatDireto)} (fat. direto)</>}
-              extra={<SimTag valor={simMaterial} />}
+              href={primeiroContratoId ? `/contratos/${primeiroContratoId}` : '/contratos'}
+              label="Saldo a Solicitar" icon={Package} cor="#06B6D4"
+              valorCor={saldoASolicitar < 0 ? '#EF4444' : undefined}
+              valor={formatCurrency(saldoASolicitar)}
+              pct={pctSaldoASolicitar}
+              sub={<><Pct cor="#06B6D4">{formatPercent(pctSaldoASolicitar)}</Pct> de {formatCurrency(valorFatDireto)} (fat. direto) ainda a pedir</>}
+              title={`Fat. direto ${formatCurrency(valorFatDireto)} − pedidos aprovados ${formatCurrency(totalSolAprovadas)}${totalSolEncerradas > 0 ? ` − pedidos encerrados ${formatCurrency(totalSolEncerradas)}` : ''}`}
             />
           </div>
         </KpiSection>
