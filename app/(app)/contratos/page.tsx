@@ -42,7 +42,21 @@ export default function ContratosPage() {
       .catch(() => setLoading(false))
   }, [])
 
-  const filtrados = contratos.filter(c => {
+  // Aditivos (contrato_pai_id preenchido) aparecem logo abaixo do contrato
+  // original, recuados — cada um é um contrato próprio, mas lê-se como parte
+  // do principal. Contrato sem pai (ou pai fora da lista) fica no topo.
+  const idsNaLista = new Set(contratos.map(c => c.id))
+  const ordenados = [
+    ...contratos.filter(c => !c.contrato_pai_id || !idsNaLista.has(c.contrato_pai_id)),
+  ].flatMap(p => [
+    p,
+    ...contratos
+      .filter(c => c.contrato_pai_id === p.id)
+      .sort((a, b) => String(a.numero).localeCompare(String(b.numero), 'pt-BR', { numeric: true })),
+  ])
+  const numeroPorId = new Map(contratos.map(c => [c.id, c.numero]))
+
+  const filtrados = ordenados.filter(c => {
     const matchBusca = c.numero?.toLowerCase().includes(busca.toLowerCase()) ||
       c.descricao?.toLowerCase().includes(busca.toLowerCase()) ||
       c.contratado?.nome?.toLowerCase().includes(busca.toLowerCase())
@@ -144,7 +158,7 @@ export default function ContratosPage() {
               <Link
                 key={contrato.id}
                 href={`/contratos/${contrato.id}`}
-                className="block rounded-xl transition-all duration-200 cursor-pointer"
+                className={`block rounded-xl transition-all duration-200 cursor-pointer ${contrato.contrato_pai_id ? 'ml-4 sm:ml-10' : ''}`}
                 style={{
                   background: 'var(--surface-2)',
                   border: '1px solid var(--border)',
@@ -196,6 +210,19 @@ export default function ContratosPage() {
                             <Badge className={getContratoStatusColor(contrato.status)}>
                               {CONTRATO_STATUS_LABELS[contrato.status as keyof typeof CONTRATO_STATUS_LABELS]}
                             </Badge>
+                            {contrato.contrato_pai_id && (
+                              <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full"
+                                style={{ background: 'rgba(139,92,246,0.15)', color: '#A78BFA', border: '1px solid rgba(139,92,246,0.35)' }}>
+                                Aditivo de {numeroPorId.get(contrato.contrato_pai_id) ?? 'contrato original'}
+                                {contrato.informakon_referencia ? ` · ${contrato.informakon_referencia}` : ''}
+                              </span>
+                            )}
+                            {Number(contrato.valor_nao_aprovado || 0) > 0 && (
+                              <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full"
+                                style={{ background: 'rgba(245,158,11,0.15)', color: 'var(--amber)', border: '1px solid rgba(245,158,11,0.35)' }}>
+                                {formatCurrency(Number(contrato.valor_nao_aprovado))} ainda não aprovado
+                              </span>
+                            )}
                           </div>
                           <p className="text-sm font-medium" style={{ color: 'var(--text-1)' }}>{contrato.descricao}</p>
                           {contrato.escopo && (

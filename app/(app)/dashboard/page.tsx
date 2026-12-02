@@ -12,7 +12,7 @@ import {
 } from 'recharts'
 import {
   TrendingUp, FileText, Clock, CheckCircle2, AlertCircle,
-  DollarSign, ArrowRight, Loader2, Receipt, Package, BarChart3, FlaskConical, ShieldCheck,
+  DollarSign, ArrowRight, Loader2, Receipt, Package, BarChart3, FlaskConical, ShieldCheck, FilePlus2,
   type LucideIcon,
 } from 'lucide-react'
 import { formatCurrency, formatPercent, getContratoStatusColor, getMedicaoStatusColor } from '@/lib/utils'
@@ -107,6 +107,28 @@ interface Simulacao {
 const COR_GLOBAL = '#3B82F6'
 const COR_SERVICO = '#10B981'
 const COR_MATERIAL = '#F59E0B'
+const COR_ADITIVO = '#8B5CF6'
+
+/** Bloco "Aditivos" da API: contratos de aditivo, fora dos totais globais. */
+interface AditivoResumo {
+  id: string
+  numero: string
+  descricao: string
+  informakon_referencia: string | null
+  valor_contratado: number
+  valor_nao_aprovado: number
+  valor_medido: number
+  valor_em_aprovacao: number
+  saldo: number
+}
+interface Aditivos {
+  contratos: AditivoResumo[]
+  total_contratado: number
+  total_nao_aprovado: number
+  total_medido: number
+  total_em_aprovacao: number
+  total_saldo: number
+}
 
 /** Fatia da barra de composição no cabeçalho de cada linha. */
 interface Fatia { rotulo: string; valor: number; cor: string }
@@ -232,6 +254,7 @@ export default function DashboardPage() {
   const [totalMedicaoAprovada, setTotalMedicao] = useState(0)
   const [simulacao, setSimulacao] = useState<Simulacao | null>(null)
   const [resumoMedicao, setResumoMedicao] = useState<ResumoMedicao | null>(null)
+  const [aditivos, setAditivos] = useState<Aditivos | null>(null)
   // Simulação ligada por padrão; a escolha do usuário fica salva no navegador.
   const [simAtiva, setSimAtiva] = useState(true)
   const [retencaoPrevistaFinal, setRetencaoPrevistaFinal] = useState(0)
@@ -271,6 +294,7 @@ export default function DashboardPage() {
         setRetencaoPrevistaFinal(data.retencao_prevista_final || 0)
         setSimulacao(data.simulacao || null)
         setResumoMedicao(data.resumo_medicao || null)
+        setAditivos(data.aditivos || null)
       }
       if (hierRes.ok) {
         const data = await hierRes.json()
@@ -679,6 +703,80 @@ export default function DashboardPage() {
             />
           </div>
         </KpiSection>
+
+        {/* ── Linha 4 · Aditivos: contratos próprios, fora dos totais acima ── */}
+        {aditivos && aditivos.contratos.length > 0 && (() => {
+          const adMedido = aditivos.total_medido + (sim ? aditivos.total_em_aprovacao : 0)
+          const adSaldo = aditivos.total_contratado - adMedido
+          const adPct = aditivos.total_contratado > 0 ? adMedido / aditivos.total_contratado * 100 : 0
+          const adSaldoPct = aditivos.total_contratado > 0 ? adSaldo / aditivos.total_contratado * 100 : 0
+          return (
+            <KpiSection titulo="Aditivos (fora do contrato principal)" valor={aditivos.total_contratado} cor={COR_ADITIVO}
+              fatias={[{ rotulo: 'Medido', valor: adMedido, cor: COR_ADITIVO }]}>
+              <div className="grid grid-cols-2 lg:grid-cols-3 gap-2 sm:gap-3">
+                <KpiCard
+                  href="/contratos"
+                  label="Total Aditivos" icon={FilePlus2} cor={COR_ADITIVO} valorCor="var(--text-1)"
+                  valor={formatCurrency(aditivos.total_contratado)}
+                  sub={<>{aditivos.contratos.length} contrato(s){aditivos.total_nao_aprovado > 0 && <> · <span style={{ color: 'var(--amber)' }}>{formatCurrency(aditivos.total_nao_aprovado)} ainda não aprovado</span></>}</>}
+                />
+                <KpiCard
+                  href="/contratos"
+                  label="Aditivos Medidos" icon={TrendingUp} cor={COR_ADITIVO}
+                  valor={formatCurrency(adMedido)}
+                  pct={adPct}
+                  sub={<><Pct cor={COR_ADITIVO}>{formatPercent(adPct)}</Pct> dos aditivos</>}
+                  extra={<SimTag valor={sim ? aditivos.total_em_aprovacao : 0} />}
+                />
+                <KpiCard
+                  href="/contratos"
+                  label="Saldo dos Aditivos" icon={DollarSign} cor={COR_ADITIVO} destaque
+                  valor={formatCurrency(adSaldo)}
+                  pct={adSaldoPct}
+                  sub={<><Pct cor={COR_ADITIVO}>{formatPercent(adSaldoPct)}</Pct> dos aditivos · contratado − medido</>}
+                  extra={<SimTag valor={sim ? -aditivos.total_em_aprovacao : 0} />}
+                />
+              </div>
+              <div className="mt-2 rounded-lg overflow-x-auto" style={{ border: '1px solid var(--border)' }}>
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr style={{ color: 'var(--text-3)', background: 'var(--surface-2)' }}>
+                      <th className="text-left font-semibold px-3 py-1.5">Contrato</th>
+                      <th className="text-left font-semibold px-3 py-1.5">Escopo</th>
+                      <th className="text-right font-semibold px-3 py-1.5">Contratado</th>
+                      <th className="text-right font-semibold px-3 py-1.5">Medido</th>
+                      <th className="text-right font-semibold px-3 py-1.5">Saldo</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {aditivos.contratos.map(a => {
+                      const med = a.valor_medido + (sim ? a.valor_em_aprovacao : 0)
+                      return (
+                        <tr key={a.id} style={{ borderTop: '1px solid var(--border)', color: 'var(--text-1)' }}>
+                          <td className="px-3 py-1.5 whitespace-nowrap">
+                            <Link href={`/contratos/${a.id}`} className="font-semibold underline" style={{ color: COR_ADITIVO }}>{a.numero}</Link>
+                            {a.informakon_referencia && <span className="ml-1" style={{ color: 'var(--text-3)' }}>{a.informakon_referencia}</span>}
+                          </td>
+                          <td className="px-3 py-1.5">
+                            {a.descricao}
+                            {a.valor_nao_aprovado > 0 && (
+                              <span className="ml-1 font-semibold" style={{ color: 'var(--amber)' }}>
+                                ({formatCurrency(a.valor_nao_aprovado)} ainda não aprovado)
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-3 py-1.5 text-right whitespace-nowrap">{formatCurrency(a.valor_contratado)}</td>
+                          <td className="px-3 py-1.5 text-right whitespace-nowrap">{formatCurrency(med)}</td>
+                          <td className="px-3 py-1.5 text-right whitespace-nowrap font-semibold">{formatCurrency(a.valor_contratado - med)}</td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </KpiSection>
+          )
+        })()}
       </div>
 
     </div>

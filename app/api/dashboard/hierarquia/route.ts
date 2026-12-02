@@ -8,11 +8,19 @@ export async function GET() {
   try {
     const supabase = await createClient()
 
-    const [{ data: grupos }, { data: medicaoItens }] = await Promise.all([
+    // Só contratos principais: os aditivos (migration 087) têm grupos com os
+    // mesmos códigos ("1", "2"...) e se misturariam no gráfico global.
+    const { data: aditivos, error: adErr } = await supabase
+      .from('contratos')
+      .select('id')
+      .not('contrato_pai_id', 'is', null)
+    const aditivoIds = new Set<string>(adErr ? [] : (aditivos || []).map((c: any) => String(c.id)))
+
+    const [{ data: gruposTodos }, { data: medicaoItens }] = await Promise.all([
       supabase
         .from('grupos_macro')
         .select(`
-          id, codigo, nome, valor_contratado, ordem,
+          id, contrato_id, codigo, nome, valor_contratado, ordem,
           tarefas (
             id, codigo, nome, valor_total, ordem,
             detalhamentos (
@@ -25,6 +33,8 @@ export async function GET() {
         .from('medicao_itens')
         .select(`valor_medido, detalhamento_id, medicao:medicoes(status)`),
     ])
+
+    const grupos = (gruposTodos || []).filter((g: any) => !aditivoIds.has(String(g.contrato_id)))
 
     // `valor_medido` soma apenas itens de medições aprovadas.
     // `valor_medido_pendente` soma os de medições enviadas e ainda não
