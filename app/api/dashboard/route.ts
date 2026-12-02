@@ -16,6 +16,21 @@ export async function GET() {
     const supabase = await createClient()
     const admin = createAdminClient()
 
+    // Aditivos (contrato_pai_id preenchido, migration 087) são contratos
+    // próprios: os cards do dashboard global somam só os contratos
+    // principais, e os aditivos vão num bloco separado (`aditivos`). Sem a
+    // coluna no banco, nenhum contrato é tratado como aditivo.
+    let aditivosCad: any[] = []
+    {
+      const { data: cads, error: cadErr } = await admin
+        .from('contratos')
+        .select('id, numero, descricao, valor_total, status, contrato_pai_id, informakon_referencia, valor_nao_aprovado')
+        .not('contrato_pai_id', 'is', null)
+      if (!cadErr) aditivosCad = cads || []
+    }
+    const aditivoIds = new Set<string>(aditivosCad.map((c: any) => String(c.id)))
+    const ehAditivo = (contratoId: unknown) => contratoId != null && aditivoIds.has(String(contratoId))
+
     const [
       { data: contratos },
       { data: medicoesPendentes },
@@ -37,13 +52,13 @@ export async function GET() {
       // Pedido excluído (deletado_em) não conta: o soft delete mantém o status
       // 'aprovado', e sem este filtro o pedido apagado seguia somando no card.
       admin.from('solicitacoes_fat_direto')
-        .select('id, valor_total, tipo, fornecedor_cnpj, fornecedor_razao_social')
+        .select('id, contrato_id, valor_total, tipo, fornecedor_cnpj, fornecedor_razao_social')
         .eq('status', 'aprovado')
         .is('deletado_em', null),
-      admin.from('contratos').select('valor_servicos, valor_material_direto').eq('status', 'ativo'),
+      admin.from('contratos').select('id, valor_servicos, valor_material_direto').eq('status', 'ativo'),
       admin.from('notas_fiscais_fat_direto')
         .select(`valor, status,
-          solicitacao:solicitacoes_fat_direto!solicitacao_id ( tipo, fornecedor_cnpj, fornecedor_razao_social, deletado_em )`)
+          solicitacao:solicitacoes_fat_direto!solicitacao_id ( contrato_id, tipo, fornecedor_cnpj, fornecedor_razao_social, deletado_em )`)
         .neq('status', 'cancelada'),
       // Medições aprovadas + itens + valor_unit mat/serv pra calcular split
       // 'Medição de Serviço' (= MO) vs 'Fat. Direto Medido' (= material).
@@ -68,7 +83,7 @@ export async function GET() {
       // Pedidos encerrados (migration 050): saem de 'aprovado', mas o que não
       // foi devolvido continua consumido. Entram no Saldo Global.
       admin.from('itens_solicitacao_fat_direto')
-        .select('valor_total, valor_devolvido, solicitacoes_fat_direto!inner(status, deletado_em, tipo, fornecedor_cnpj, fornecedor_razao_social)')
+        .select('valor_total, valor_devolvido, solicitacoes_fat_direto!inner(contrato_id, status, deletado_em, tipo, fornecedor_cnpj, fornecedor_razao_social)')
         .eq('solicitacoes_fat_direto.status', 'encerrado')
         .is('solicitacoes_fat_direto.deletado_em', null),
     ])
@@ -79,16 +94,18 @@ export async function GET() {
     // "Medição de Serviço". Somá-lo aqui inflava Sol. Aprovadas / NF Lançadas
     // e descontava o serviço duas vezes do Saldo Global. Mesmo filtro de
     // lib/db/dashboard.ts (Visão Geral) e /acompanhamento.
-    const solsAprovadas = (solsAprovadasRaw || []).filter((s: any) => !ehPedidoDeServicoWave(s))
+    const solsAprovadas = (solsAprovadasRaw || []).filter((s: any) => !ehPedidoDeServicoWave(s) && !ehAditivo(s.contrato_id))
     const allNfs = (allNfsRaw || []).filter((nf: any) => {
       const sol = Array.isArray(nf.solicitacao) ? nf.solicitacao[0] : nf.solicitacao
       if (!sol) return true
-      return !sol.deletado_em && !ehPedidoDeServicoWave(sol)
+      return !sol.deletado_em && !ehPedidoDeServicoWave(sol) && !ehAditivo(sol.contrato_id)
     })
     const itensEncerrados = (itensEncerradosRaw || []).filter((it: any) => {
       const sol = Array.isArray(it.solicitacoes_fat_direto) ? it.solicitacoes_fat_direto[0] : it.solicitacoes_fat_direto
-      return !ehPedidoDeServicoWave(sol || {})
+      return !ehPedidoDeServicoWave(sol || {}) && !ehAditivo(sol?.contrato_id)
     })
+    const contratosPrincipais = (contratos || []).filter((c: any) => !ehAditivo(c.contrato_id))
+    const gruposPrincipais = (grupos || []).filter((g: any) => !ehAditivo(g.contrato_id))
 
     // NFs de solicitações aprovadas (para Medição Fat. Direto legado)
     let totalNfFatDireto = 0
@@ -115,8 +132,9 @@ export async function GET() {
     ) * 100) / 100
 
     // Valor de serviços e material direto dos contratos ativos
-    const valorServicos       = (contratosRaw || []).reduce((acc: number, c: any) => acc + (c.valor_servicos || 0), 0)
-    const valorMaterialDireto = (contratosRaw || []).reduce((acc: number, c: any) => acc + (c.valor_material_direto || 0), 0)
+    const contratosRawPrincipais = (contratosRaw || []).filter((c: any) => !ehAditivo(c.id))
+    const valorServicos       = contratosRawPrincipais.reduce((acc: number, c: any) => acc + (c.valor_servicos || 0), 0)
+    const valorMaterialDireto = contratosRawPrincipais.reduce((acc: number, c: any) => acc + (c.valor_material_direto || 0), 0)
 
     // Retenção contratual acumulada — fonte primária: livro-razão
     // (retencao_movimentos, migration 062). Reporta o TOTAL CREDITADO
@@ -139,13 +157,14 @@ export async function GET() {
     {
       const { data: movimentos, error: movErr } = await admin
         .from('retencao_movimentos')
-        .select('tipo, valor, origem_tipo, origem_id')
+        .select('tipo, valor, origem_tipo, origem_id, contrato_id')
 
       if (!movErr && movimentos && movimentos.length > 0) {
         temLivroRazao = true
         const medicoesComCredito = new Set<string>()
         let totalCreditado = 0
         for (const mv of movimentos as any[]) {
+          if (ehAditivo(mv.contrato_id)) continue
           const v = Number(mv.valor || 0)
           if (mv.tipo === 'credito') {
             totalCreditado += v
@@ -214,13 +233,16 @@ export async function GET() {
           serv += qtde * Number(it.detalhamento?.valor_servico_unit || 0)
         }
       }
-      totalMaterialMedido += mat
-      totalServicoMedido  += serv
       if (m.id) totalPorMedicao.set(String(m.id), Math.round((mat + serv) * 100) / 100)
       if (m.contrato_id) {
         const k = String(m.contrato_id)
         totalPorContrato.set(k, (totalPorContrato.get(k) ?? 0) + mat + serv)
       }
+      // Medição de aditivo fica no card do próprio contrato e no bloco de
+      // aditivos — não entra nos totais globais do contrato principal.
+      if (ehAditivo(m.contrato_id)) continue
+      totalMaterialMedido += mat
+      totalServicoMedido  += serv
     }
     const totalMedicao = Math.round((totalMaterialMedido + totalServicoMedido) * 100) / 100
     totalMaterialMedido = Math.round(totalMaterialMedido * 100) / 100
@@ -265,7 +287,7 @@ export async function GET() {
     // (fórmula antiga, só serviço). Isso fazia o card mostrar avanço de 9,4%
     // contra os 10,1% do card "Medição Total" logo acima, na mesma tela.
     // Reexpõe medido/saldo/percentual na régua única (mat + serv medido).
-    const contratosAlinhados = (contratos || []).map((c: any) => {
+    const contratosAlinhados = contratosPrincipais.map((c: any) => {
       const medido = totalPorContrato.get(String(c.contrato_id))
       if (medido === undefined) return c
       const contratado = Number(c.valor_contratado || 0)
@@ -305,7 +327,7 @@ export async function GET() {
     }
 
     const simMedicoes = await Promise.all(
-      ((medicoesEmAprovacao || []) as any[]).map(async (m) => {
+      ((medicoesEmAprovacao || []) as any[]).filter((m) => !ehAditivo(m.contrato_id)).map(async (m) => {
         let mat = 0
         let serv = 0
         let ret = 0
@@ -368,10 +390,12 @@ export async function GET() {
         retencao: m.retencao, estimado: m.estimado,
       }
     } else {
-      const { data: ult } = await admin
+      let qUlt = admin
         .from('medicoes')
         .select('id, numero, status, contrato_id, periodo_referencia, informakon_liquido, valor_retencao_garantia, material_fat_direto_id')
         .eq('status', 'aprovado')
+      if (aditivoIds.size > 0) qUlt = qUlt.not('contrato_id', 'in', `(${[...aditivoIds].join(',')})`)
+      const { data: ult } = await qUlt
         .order('numero', { ascending: false })
         .limit(1)
         .maybeSingle()
@@ -405,7 +429,49 @@ export async function GET() {
     const somaSim = (k: 'material' | 'servico' | 'total' | 'retencao') =>
       Math.round(simMedicoes.reduce((a, m) => a + m[k], 0) * 100) / 100
 
+    // Bloco "Aditivos": cada contrato de aditivo com contratado, medido
+    // (aprovado, mesma régua mat + serv) e o que está em aprovação.
+    const simAditivo: Record<string, number> = {}
+    for (const m of (medicoesEmAprovacao || []) as any[]) {
+      if (!ehAditivo(m.contrato_id)) continue
+      let v = 0
+      for (const it of (m.medicao_itens || []) as any[]) {
+        const q = Number(it.quantidade_medida || 0)
+        v += q * (Number(it.detalhamento?.valor_material_unit || 0) + Number(it.detalhamento?.valor_servico_unit || 0))
+      }
+      const k = String(m.contrato_id)
+      simAditivo[k] = r2((simAditivo[k] ?? 0) + v)
+    }
+    const aditivosLista = aditivosCad
+      .filter((c: any) => c.status !== 'cancelado')
+      .sort((a: any, b: any) => String(a.numero).localeCompare(String(b.numero), 'pt-BR', { numeric: true }))
+      .map((c: any) => {
+        const contratado = Number(c.valor_total || 0)
+        const medido = r2(totalPorContrato.get(String(c.id)) ?? 0)
+        return {
+          id: String(c.id),
+          numero: String(c.numero),
+          descricao: String(c.descricao || ''),
+          informakon_referencia: (c.informakon_referencia ?? null) as string | null,
+          valor_contratado: contratado,
+          valor_nao_aprovado: Number(c.valor_nao_aprovado || 0),
+          valor_medido: medido,
+          valor_em_aprovacao: simAditivo[String(c.id)] ?? 0,
+          saldo: r2(contratado - medido),
+        }
+      })
+    const somaAd = (k: 'valor_contratado' | 'valor_nao_aprovado' | 'valor_medido' | 'valor_em_aprovacao' | 'saldo') =>
+      r2(aditivosLista.reduce((a, c) => a + c[k], 0))
+
     return NextResponse.json({
+      aditivos: {
+        contratos: aditivosLista,
+        total_contratado: somaAd('valor_contratado'),
+        total_nao_aprovado: somaAd('valor_nao_aprovado'),
+        total_medido: somaAd('valor_medido'),
+        total_em_aprovacao: somaAd('valor_em_aprovacao'),
+        total_saldo: somaAd('saldo'),
+      },
       resumo_medicao: resumoMedicao,
       simulacao: {
         medicoes: simMedicoes,
@@ -417,7 +483,7 @@ export async function GET() {
       },
       contratos: contratosAlinhados,
       medicoes_recentes: medicoesRecentes,
-      grupos: grupos || [],
+      grupos: gruposPrincipais,
       total_nf_fat_direto: totalNfFatDireto,
       total_nfs_lancadas: totalNfsLancadas,
       total_sol_aprovadas: totalSolAprovadas,
