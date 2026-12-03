@@ -65,9 +65,12 @@ dashboard).
   `contratos/page.tsx`.
 
 ## Dívidas / pendências
-- **Valores já recebidos no Informakon** (1214 R$ 245.000; 1564/002
-  R$ 79.833,38; 1564/003 R$ 39.398,85; 1575/001 R$ 38.000) não foram lançados
-  como medição — decidir se viram medição nº 1 de cada contrato.
+- ~~Valores já recebidos no Informakon~~ — FEITO (03/12/2026, migration 089):
+  medição nº 1 histórica, `aprovado`, data = "Data de Entrada" do Informakon.
+  1214 = 1 VB (05/2026); 1564 = 9,772652 aptos no 2.1.1 + 9 aptos no 3.1.1
+  (10/2026); 1575 = 7,6 pav. no 1.1.1 (11/2026). Sem pedido Wave e sem
+  retenção (já pago fora do site). A próxima medição de cada aditivo é a nº 2
+  e passa pelo fluxo normal.
 - **Aprovação de medição exige retrato do Informakon importado** para o
   contrato (`assertRetratoInformakonImportado`, 409 INFORMAKON_PENDENTE). Cada
   aditivo precisa do seu retrato antes da 1ª aprovação.
