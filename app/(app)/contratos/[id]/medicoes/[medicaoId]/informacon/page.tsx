@@ -747,7 +747,11 @@ export default function BoletimInformaconPage({ params }: { params: Promise<{ id
    * normal. O que exige atenção é que o pedido de material da FIP já foi
    * criado com os números anteriores — por isso o aviso ao lado do botão.
    */
-  const podeAjustarQty = (isPendente || isAutorizado) && podeAprovar
+  // Rascunho (simulação) também é editável por quem aprova: o admin acerta as
+  // quantidades antes de submeter. A rota `ajustar` já aceitava `rascunho`;
+  // só a tela escondia o botão.
+  const isRascunho = data.medicao.status === 'rascunho'
+  const podeAjustarQty = (isPendente || isAutorizado || isRascunho) && podeAprovar
 
   // Mapa visual por status
   const statusInfo = (() => {
