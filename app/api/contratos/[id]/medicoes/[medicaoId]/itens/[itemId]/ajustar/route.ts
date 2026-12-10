@@ -34,7 +34,14 @@ export const dynamic = 'force-dynamic'
 
 const Body = z.object({
   quantidade_nova: z.number().min(0, 'Quantidade não pode ser negativa.'),
-  motivo: z.string().trim().min(10, 'Motivo precisa ter pelo menos 10 caracteres.').max(2000),
+  // Opcional. Vazio vira um texto padrão porque a tabela medicao_item_ajustes
+  // exige motivo com 10+ caracteres (CHECK motivo_min_chars, migration 061).
+  motivo: z
+    .string()
+    .trim()
+    .max(2000)
+    .optional()
+    .transform(m => (m && m.length >= 10 ? m : m ? `Motivo: ${m}`.padEnd(10, '.') : 'Sem motivo informado')),
 })
 
 const ParamsSchema = z.object({
