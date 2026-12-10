@@ -633,11 +633,6 @@ export default function BoletimInformaconPage({ params }: { params: Promise<{ id
   async function salvarAjuste() {
     if (!modalAjustar) return
     const { item } = modalAjustar
-    if (motivoAjuste.trim().length < 10) {
-      setErroAjuste('Motivo precisa ter pelo menos 10 caracteres.')
-      return
-    }
-
     let payload: Record<string, any>
     if (usaGradeBreakdown) {
       if (breakdown.resumo.totalAlteradas === 0) {
@@ -2225,7 +2220,7 @@ export default function BoletimInformaconPage({ params }: { params: Promise<{ id
                 )}
                 <div className="space-y-1.5">
                   <Label className="text-xs text-[var(--text-3)] font-medium uppercase tracking-wider">
-                    Motivo do ajuste <span className="text-red-400">(obrigatório, mín. 10 caracteres)</span>
+                    Motivo do ajuste <span style={{ color: 'var(--text-3)' }}>(opcional)</span>
                   </Label>
                   <Textarea
                     placeholder="Ex.: 'Incluí item 19.1.1 (Administração) que ficou de fora da medição original.'"
@@ -2234,7 +2229,7 @@ export default function BoletimInformaconPage({ params }: { params: Promise<{ id
                     className="bg-[var(--surface-1)] border border-[var(--border)] text-[var(--text-1)] placeholder:text-[var(--text-3)] min-h-[70px]"
                   />
                   <p className="text-[10px]" style={{ color: 'var(--text-3)' }}>
-                    O motivo aparece no histórico e no email pro solicitante. Seja específico.
+                    Se preencher, o motivo aparece no histórico e no email pro solicitante.
                   </p>
                 </div>
                 <div className="p-3 bg-orange-500/10 border border-orange-500/30 rounded-lg text-xs text-orange-400">
@@ -2260,7 +2255,6 @@ export default function BoletimInformaconPage({ params }: { params: Promise<{ id
                   disabled={
                     salvandoAjuste ||
                     breakdown.carregando ||
-                    motivoAjuste.trim().length < 10 ||
                     (usaGradeBreakdown
                       ? breakdown.resumo.totalAlteradas === 0
                       : !novaQuantidade || !Number.isFinite(Number(novaQuantidade.replace(',', '.'))))
