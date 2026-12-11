@@ -64,3 +64,14 @@ O usuário **sempre avalia em produção (main)** — nunca no preview do Vercel
 
 Só não subir em `main` nos casos listados na REGRA 4 (WIP, build quebrado, pedido
 explícito de espera, migration pendente com código não resiliente).
+
+## REGRA 6 — SQL no Supabase sem autorização pontual
+O usuário autorizou (2026-12-11) executar SQL no Supabase do FIP-WAVE
+(projeto `ktfoozriunzoeeoqfpns`) sem pedir aprovação a cada consulta.
+A permissão está em `.claude/settings.json` (`execute_sql` e `list_tables`,
+nos dois nomes do conector: `Supabase` na nuvem e o UUID `1bc71ad2-…` no PC).
+- Consultas (SELECT): executar livremente.
+- Alterações de dados (INSERT/UPDATE/DELETE): podem ser executadas, mas antes
+  conferir os valores afetados com um SELECT e, depois, informar ao usuário o
+  que mudou (antes × depois).
+- Mudança de estrutura continua sendo migration versionada (REGRA 1).
