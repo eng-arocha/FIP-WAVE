@@ -75,3 +75,12 @@ nos dois nomes do conector: `Supabase` na nuvem e o UUID `1bc71ad2-…` no PC).
   conferir os valores afetados com um SELECT e, depois, informar ao usuário o
   que mudou (antes × depois).
 - Mudança de estrutura continua sendo migration versionada (REGRA 1).
+
+## REGRA 7 — Informakon é imutável
+Lançamento feito no Informakon **não se corrige nem se move** (o usuário não tem
+acesso para isso). Nota lançada na família errada fica lá para sempre.
+- Nunca recomendar "remanejar", "estornar" ou "mudar de família" no Informakon.
+- O conserto é **compensar nos próximos lançamentos**: a parte da nota nova que
+  pertence a uma família esgotada por erro é lançada, no Informakon, numa família
+  que ficou com crédito pelo mesmo tipo de erro (Informakon abaixo do site).
+- Só o site (FIP-WAVE) é editável; ele continua registrando a família real.
