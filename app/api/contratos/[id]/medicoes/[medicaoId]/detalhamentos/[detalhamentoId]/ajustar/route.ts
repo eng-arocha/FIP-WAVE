@@ -418,7 +418,9 @@ export async function PATCH(
 
     const parsed = await parseBody(Body, req)
     if (!parsed.ok) return parsed.res
-    const { quantidade_nova, pavimentos_pct, motivo, descartar_breakdown } = parsed.data
+    const { quantidade_nova, pavimentos_pct, descartar_breakdown } = parsed.data
+    // Schema já troca vazio pelo texto padrão; o ?? garante o tipo (string).
+    const motivo = parsed.data.motivo ?? 'Sem motivo informado'
 
     const ctxRes = await carregarContexto(contratoId, medicaoId, detalhamentoId, true)
     if (!ctxRes.ok) return ctxRes.res
