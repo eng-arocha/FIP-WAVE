@@ -395,7 +395,13 @@ export default function NovaSolicitacaoPage({ params }: { params: Promise<{ id: 
         )
         setSaving(false); return
       }
-      if (!res.ok) { setErro(data.error || 'Erro ao salvar'); setSaving(false); return }
+      if (!res.ok) {
+        // 400 de validação traz details[] campo a campo — mostra em vez do genérico "Dados inválidos."
+        const det = Array.isArray(data.details) && data.details.length
+          ? ' ' + data.details.map((d: any) => `${d.path ? d.path + ': ' : ''}${d.message}`).join(' · ')
+          : ''
+        setErro((data.error || 'Erro ao salvar') + det); setSaving(false); return
+      }
 
       // Upload dos anexos DIRETO ao Storage (signed URL — bypassa o limite
       // de body do Vercel). Se falhar, NAO redireciona em silencio: a
