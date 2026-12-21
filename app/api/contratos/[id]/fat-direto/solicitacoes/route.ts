@@ -19,7 +19,9 @@ const Item = z.object({
 })
 
 const Body = z.object({
-  observacoes: z.string().max(2000).optional(),
+  // Observação costuma receber a lista completa de itens do pedido de compra
+  // (ex.: PC 2095 com ~50 linhas ≈ 4.000 chars). Coluna no banco é TEXT.
+  observacoes: z.string().max(20000, 'Observações: máximo de 20.000 caracteres.').optional(),
   numero_pedido_fip: z.union([z.string(), z.number()]).optional(),
   fornecedor_razao_social: z.string().max(500).optional(),
   fornecedor_cnpj: cnpj().optional(),
