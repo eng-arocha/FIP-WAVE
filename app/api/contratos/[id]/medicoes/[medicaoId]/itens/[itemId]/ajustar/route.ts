@@ -72,7 +72,9 @@ export async function PATCH(
 
     const parsed = await parseBody(Body, req)
     if (!parsed.ok) return parsed.res
-    const { quantidade_nova, motivo } = parsed.data
+    const { quantidade_nova } = parsed.data
+    // Schema já troca vazio pelo texto padrão; o ?? garante o tipo (string).
+    const motivo = parsed.data.motivo ?? 'Sem motivo informado'
 
     const admin = createAdminClient()
 
