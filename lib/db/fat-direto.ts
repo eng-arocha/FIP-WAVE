@@ -11,6 +11,7 @@ import {
   basesDoDetalhamento,
   baseParaNatureza,
   naturezaDoPedido,
+  ehPedidoDeServicoWave,
   type NaturezaPedido,
 } from '@/lib/db/saldo-detalhamento'
 import { carregarCompensadoPorDetalhamento } from '@/lib/db/compensacao-lastro'
@@ -60,14 +61,14 @@ export async function listarSolicitacoes(contratoId: string) {
       solicitante:perfis!solicitante_id(nome, email),
       aprovador:perfis!aprovador_id(nome, email),
       itens:itens_solicitacao_fat_direto(
-        id, descricao, local, qtde_solicitada, valor_unitario, valor_total,
+        id, descricao, local, qtde_solicitada, valor_unitario, valor_total, valor_devolvido,
         tarefa:tarefa_id(codigo, nome)
       )
     `
   // pedido_anexos alimenta o indicador de anexo na listagem — sem ele o
   // usuário não tinha como saber QUAIS pedidos têm arquivo, e os uploads
   // pareciam ter sumido. pedido_pdf_url/nome cobrem os pedidos pré-016.
-  const comAnexos = `${baseSelect}, pedido_anexos, pedido_pdf_url, pedido_pdf_nome`
+  const comAnexos = `${baseSelect}, pedido_anexos, pedido_pdf_url, pedido_pdf_nome, deletado_em, tipo`
 
   const { data, error } = await withSchemaFallback({
     primary: () => admin
@@ -80,7 +81,7 @@ export async function listarSolicitacoes(contratoId: string) {
       .select(baseSelect)
       .eq('contrato_id', contratoId)
       .order('created_at', { ascending: false }),
-    missingColumns: ['pedido_anexos', 'pedido_pdf_url', 'pedido_pdf_nome'],
+    missingColumns: ['pedido_anexos', 'pedido_pdf_url', 'pedido_pdf_nome', 'deletado_em', 'tipo'],
     context: 'listarSolicitacoes',
   })
   if (error) throw error
@@ -254,22 +255,43 @@ export async function verificarTeto(contratoId: string, valorNovo: number): Prom
 
   const teto = contrato?.valor_material_direto ?? 0
 
-  const { data: sols } = await admin
+  // Mesma regra do Dashboard ("Saldo a Solicitar"): o teto é de MATERIAL.
+  //  - pedido excluído (deletado_em) não consome — o soft delete mantém 'aprovado';
+  //  - pedido wave_servico (NF de serviço da Wave) consome MÃO DE OBRA, não material;
+  //  - pedido encerrado consome o que não foi devolvido (valor − devolvido).
+  // Antes somava tudo que estava 'aprovado' e travava pedidos com saldo real.
+  const { data: solsRaw } = await admin
     .from('solicitacoes_fat_direto')
-    .select('id, numero, status, valor_total, data_solicitacao')
+    .select('id, numero, status, valor_total, data_solicitacao, tipo, fornecedor_cnpj, fornecedor_razao_social')
     .eq('contrato_id', contratoId)
     .in('status', ['aprovado', 'aguardando_aprovacao'])
+    .is('deletado_em', null)
+  const sols = (solsRaw || []).filter((s: any) => !ehPedidoDeServicoWave(s))
 
-  const total_aprovado = (sols || [])
+  const { data: itensEncerrados } = await admin
+    .from('itens_solicitacao_fat_direto')
+    .select('valor_total, valor_devolvido, solicitacoes_fat_direto!inner(contrato_id, status, deletado_em, tipo, fornecedor_cnpj, fornecedor_razao_social)')
+    .eq('solicitacoes_fat_direto.contrato_id', contratoId)
+    .eq('solicitacoes_fat_direto.status', 'encerrado')
+    .is('solicitacoes_fat_direto.deletado_em', null)
+  const total_encerrado = (itensEncerrados || [])
+    .filter((it: any) => {
+      const sol = Array.isArray(it.solicitacoes_fat_direto) ? it.solicitacoes_fat_direto[0] : it.solicitacoes_fat_direto
+      return !ehPedidoDeServicoWave(sol || {})
+    })
+    .reduce((acc: number, it: any) => acc + Number(it.valor_total || 0) - Number(it.valor_devolvido || 0), 0)
+
+  const total_aprovado = Math.round((sols
     .filter((s: any) => s.status === 'aprovado')
-    .reduce((s: number, x: any) => s + (x.valor_total || 0), 0)
+    .reduce((s: number, x: any) => s + (x.valor_total || 0), 0) + total_encerrado) * 100) / 100
 
   const total_pendente = (sols || [])
     .filter((s: any) => s.status === 'aguardando_aprovacao')
     .reduce((s: number, x: any) => s + (x.valor_total || 0), 0)
 
   const comprometido = total_aprovado + valorNovo
-  if (comprometido <= teto) return null
+  // Tolerância de 1 centavo para arredondamento de ponto flutuante.
+  if (comprometido <= teto + 0.01) return null
 
   const saldo_disponivel = teto - total_aprovado
 
@@ -279,7 +301,7 @@ export async function verificarTeto(contratoId: string, valorNovo: number): Prom
     total_pendente,
     valor_novo: valorNovo,
     saldo_disponivel,
-    pedidos_bloqueantes: (sols || [])
+    pedidos_bloqueantes: sols
       .filter((s: any) => s.status === 'aprovado')
       .sort((a: any, b: any) => new Date(b.data_solicitacao).getTime() - new Date(a.data_solicitacao).getTime()),
   }
