@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { formatCurrency, formatDate } from '@/lib/utils'
 import { nfReservaSaldo } from '@/lib/db/nf-status'
+import { ehPedidoDeServicoWave } from '@/lib/db/saldo-detalhamento'
 import { Plus, ArrowLeft, FileText, CheckCircle, Clock, XCircle, Package, ClipboardList, Timer, BadgeCheck, Receipt, Undo2, ChevronDown, X, BarChart2, ArrowUpDown, ArrowUp, ArrowDown, Upload, Paperclip } from 'lucide-react'
 import { usePermissoes } from '@/lib/context/permissoes-context'
 
@@ -22,8 +23,10 @@ interface Solicitacao {
   observacoes?: string
   fornecedor_razao_social?: string
   fornecedor_cnpj?: string
+  tipo?: string | null
+  deletado_em?: string | null
   solicitante?: { nome: string }
-  itens?: Array<{ id: string; descricao: string; qtde_solicitada: number; valor_total: number }>
+  itens?: Array<{ id: string; descricao: string; qtde_solicitada: number; valor_total: number; valor_devolvido?: number | null }>
   notas_fiscais?: Array<{ id: string; valor: number; status: string }>
   pedido_anexos?: Array<{ nome: string; url: string }> | null
   /** Campos legados pre-016 — fallback quando pedido_anexos esta vazio. */
@@ -131,8 +134,16 @@ export default function FatDiretoPage({ params }: { params: Promise<{ id: string
   // Só NFs que reservam saldo — canceladas não somam no total lançado.
   const totalNFs = solicitacoes.reduce((sum, s) => sum + (s.notas_fiscais?.filter(n => nfReservaSaldo(n.status)).reduce((a, n) => a + n.valor, 0) || 0), 0)
   const teto = resumo?.valor_material_direto ?? 0
-  const saldoDisponivel = teto - totalAprovado
-  const pctUsado = teto > 0 ? Math.round((totalAprovado / teto) * 100) : 0
+  // Consumo do teto de MATERIAL — mesma regra do Dashboard e da trava do
+  // servidor (verificarTeto): sem pedido excluído, sem NF de serviço da Wave,
+  // e pedido encerrado conta só o que não foi devolvido.
+  const solsMaterial = solicitacoes.filter(s => !s.deletado_em && !ehPedidoDeServicoWave(s))
+  const consumoTeto =
+    solsMaterial.filter(s => s.status === 'aprovado').reduce((sum, s) => sum + s.valor_total, 0) +
+    solsMaterial.filter(s => s.status === 'encerrado').reduce((sum, s) =>
+      sum + (s.itens || []).reduce((a, it) => a + Number(it.valor_total || 0) - Number(it.valor_devolvido || 0), 0), 0)
+  const saldoDisponivel = teto - consumoTeto
+  const pctUsado = teto > 0 ? Math.round((consumoTeto / teto) * 100) : 0
 
   // Sorted main list
   const sortedSolicitacoes = useMemo(() => {
@@ -249,7 +260,7 @@ export default function FatDiretoPage({ params }: { params: Promise<{ id: string
                 }} />
               </div>
               <div className="flex justify-between text-sm font-semibold mt-1.5" style={{ color: 'var(--text-2)' }}>
-                <span>Aprovado: <span className="font-bold" style={{ color: 'var(--text-1)' }}>{formatCurrency(totalAprovado)}</span></span>
+                <span title="Pedidos de material aprovados + encerrados (não devolvido). Não inclui NF de serviço da Wave nem pedidos excluídos.">Consumido: <span className="font-bold" style={{ color: 'var(--text-1)' }}>{formatCurrency(consumoTeto)}</span></span>
                 <span>Teto: <span className="font-bold" style={{ color: 'var(--text-1)' }}>{formatCurrency(teto)}</span></span>
               </div>
             </CardContent>
