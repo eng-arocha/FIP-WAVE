@@ -129,7 +129,10 @@ export default function FatDiretoPage({ params }: { params: Promise<{ id: string
     setFilterMes('_todos')
   }
 
-  const totalAprovado = solicitacoes.filter(s => s.status === 'aprovado').reduce((sum, s) => sum + s.valor_total, 0)
+  // Pedidos de MATERIAL: sem pedido excluído e sem NF de serviço da Wave —
+  // mesma base do Dashboard (card Pedidos Aprovados) e da trava de teto.
+  const solsMaterial = solicitacoes.filter(s => !s.deletado_em && !ehPedidoDeServicoWave(s))
+  const totalAprovado = solsMaterial.filter(s => s.status === 'aprovado').reduce((sum, s) => sum + s.valor_total, 0)
   const totalPendente = solicitacoes.filter(s => s.status === 'aguardando_aprovacao').reduce((sum, s) => sum + s.valor_total, 0)
   // Só NFs que reservam saldo — canceladas não somam no total lançado.
   const totalNFs = solicitacoes.reduce((sum, s) => sum + (s.notas_fiscais?.filter(n => nfReservaSaldo(n.status)).reduce((a, n) => a + n.valor, 0) || 0), 0)
@@ -137,7 +140,6 @@ export default function FatDiretoPage({ params }: { params: Promise<{ id: string
   // Consumo do teto de MATERIAL — mesma regra do Dashboard e da trava do
   // servidor (verificarTeto): sem pedido excluído, sem NF de serviço da Wave,
   // e pedido encerrado conta só o que não foi devolvido.
-  const solsMaterial = solicitacoes.filter(s => !s.deletado_em && !ehPedidoDeServicoWave(s))
   const consumoTeto =
     solsMaterial.filter(s => s.status === 'aprovado').reduce((sum, s) => sum + s.valor_total, 0) +
     solsMaterial.filter(s => s.status === 'encerrado').reduce((sum, s) =>
@@ -182,6 +184,8 @@ export default function FatDiretoPage({ params }: { params: Promise<{ id: string
     if (!activeKpi) return solicitacoes
     if (activeKpi === 'nf') return solicitacoes.filter(s => (s.notas_fiscais || []).some(n => nfReservaSaldo(n.status)))
     const meta = KPI_META[activeKpi]
+    // Relatório do card Total Aprovado soma o mesmo que o card: só material.
+    if (activeKpi === 'aprovado') return solicitacoes.filter(s => s.status === 'aprovado' && !s.deletado_em && !ehPedidoDeServicoWave(s))
     if (meta.statusFilter) return solicitacoes.filter(s => s.status === meta.statusFilter)
     return solicitacoes
   }, [activeKpi, solicitacoes])
@@ -272,7 +276,7 @@ export default function FatDiretoPage({ params }: { params: Promise<{ id: string
           {([
             { key: 'total'    as KpiKey, label: 'Total Solicitações',   value: solicitacoes.length, type: 'count',    color: '#3B82F6',         bg: 'rgba(59,130,246,0.10)',  border: 'rgba(59,130,246,0.20)',  Icon: ClipboardList },
             { key: 'pendente' as KpiKey, label: 'Aguardando Aprovação', value: totalPendente,       type: 'currency', color: 'var(--amber)',     bg: 'rgba(245,158,11,0.10)', border: 'rgba(245,158,11,0.20)', Icon: Timer },
-            { key: 'aprovado' as KpiKey, label: 'Total Aprovado',        value: totalAprovado,       type: 'currency', color: 'var(--green)',     bg: 'rgba(16,185,129,0.10)', border: 'rgba(16,185,129,0.20)', Icon: BadgeCheck },
+            { key: 'aprovado' as KpiKey, label: 'Total Aprovado (material)', value: totalAprovado,       type: 'currency', color: 'var(--green)',     bg: 'rgba(16,185,129,0.10)', border: 'rgba(16,185,129,0.20)', Icon: BadgeCheck },
             { key: 'nf'       as KpiKey, label: 'NFs Recebidas',         value: totalNFs,            type: 'currency', color: '#06B6D4',          bg: 'rgba(6,182,212,0.10)',  border: 'rgba(6,182,212,0.20)',  Icon: Receipt },
           ] as const).map(kpi => {
             const isActive = activeKpi === kpi.key
